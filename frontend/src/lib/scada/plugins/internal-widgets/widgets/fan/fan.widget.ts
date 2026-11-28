@@ -1,12 +1,36 @@
 import { PlantAssetKind } from "$lib/features/graph/assets/types";
+import type { TagScalarValue } from "$lib/core/ws/types";
 import {
   declareInternalCustomElementWidget,
+  getBindingNumericRange,
   getBindingValue,
   renderTemplate,
-  toNumeric,
+  toSignedRatioInRange,
+  type NumericRange,
 } from "$lib/scada/plugins/internal-widgets/runtime/widget-runtime";
 import template from "./fan.widget.html?raw";
 import styles from "./fan.widget.css?raw";
+
+/** Used when the bound variable has no min/max: -100..100 % (sign = direction). */
+export const FAN_DEFAULT_RANGE: Readonly<NumericRange> = {
+  min: -100,
+  max: 100,
+};
+
+const MIN_SPIN_DURATION_SECONDS = 0.45;
+const MAX_SPIN_DURATION_SECONDS = 2.8;
+
+export function resolveFanSpin(
+  value: TagScalarValue | undefined,
+  range: NumericRange,
+): { spinClass: string; durationSeconds: number } {
+  const ratio = toSignedRatioInRange(value, range);
+  const durationSeconds =
+    MAX_SPIN_DURATION_SECONDS -
+    (MAX_SPIN_DURATION_SECONDS - MIN_SPIN_DURATION_SECONDS) * Math.abs(ratio);
+  const spinClass = ratio > 0 ? "spin-ccw" : ratio < 0 ? "spin-cw" : "";
+  return { spinClass, durationSeconds };
+}
 
 export const fanWidget = declareInternalCustomElementWidget({
   manifest: {
@@ -33,17 +57,11 @@ export const fanWidget = declareInternalCustomElementWidget({
   tagName: "lirays-widget-fan",
   styles,
   render: (data) => {
-    const rawSpeed = toNumeric(
+    const range = getBindingNumericRange(data, "speed", FAN_DEFAULT_RANGE);
+    const { spinClass, durationSeconds } = resolveFanSpin(
       getBindingValue(data, "speed") ?? data.liveValue,
+      range,
     );
-    const clampedSpeed = Math.max(-100, Math.min(100, rawSpeed ?? 0));
-    const speedRatio = Math.abs(clampedSpeed) / 100;
-    const minDuration = 0.45;
-    const maxDuration = 2.8;
-    const durationSeconds =
-      maxDuration - (maxDuration - minDuration) * speedRatio;
-    const spinClass =
-      clampedSpeed > 0 ? "spin-ccw" : clampedSpeed < 0 ? "spin-cw" : "";
 
     return {
       bodyHtml: renderTemplate(template, {

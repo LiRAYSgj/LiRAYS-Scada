@@ -368,7 +368,23 @@ export function toPercent(value: TagScalarValue | undefined): number {
   return toPercentInRange(value, resolveNumericRange());
 }
 
-export function resolveNumericRange(min?: number, max?: number): NumericRange {
+/** Range used by range widgets when the bound variable has no min/max. */
+export const DEFAULT_NUMERIC_RANGE: Readonly<NumericRange> = {
+  min: 0,
+  max: 100,
+};
+
+/**
+ * Resolves the range a widget should use from a variable's configured min/max.
+ * With both bounds it uses them (normalizing their order); with only one it
+ * derives the other 100 units away; with none it uses `fallback`, which lets
+ * each widget keep its own default (0..100, or -100..100 for the fan).
+ */
+export function resolveNumericRange(
+  min?: number,
+  max?: number,
+  fallback: Readonly<NumericRange> = DEFAULT_NUMERIC_RANGE,
+): NumericRange {
   const hasMin = typeof min === "number" && Number.isFinite(min);
   const hasMax = typeof max === "number" && Number.isFinite(max);
 
@@ -387,7 +403,7 @@ export function resolveNumericRange(min?: number, max?: number): NumericRange {
     return { min: max - 100, max };
   }
 
-  return { min: 0, max: 100 };
+  return { min: fallback.min, max: fallback.max };
 }
 
 export function toPercentInRange(
@@ -402,6 +418,28 @@ export function toPercentInRange(
     0,
     Math.min(100, Math.round(((numeric - range.min) / span) * 100)),
   );
+}
+
+/**
+ * Maps a value to a signed ratio in -1..1 for bidirectional widgets (e.g. the
+ * fan), where 0 always means "stopped" and the sign gives the direction.
+ * The value is first clamped into the range; positive values scale against
+ * `range.max` and negative values against `range.min`.
+ */
+export function toSignedRatioInRange(
+  value: TagScalarValue | undefined,
+  range: NumericRange,
+): number {
+  const numeric = toNumeric(value);
+  if (numeric === null) return 0;
+  const clamped = Math.max(range.min, Math.min(range.max, numeric));
+  if (clamped > 0) {
+    return range.max > 0 ? clamped / range.max : 0;
+  }
+  if (clamped < 0) {
+    return range.min < 0 ? -(clamped / range.min) : 0;
+  }
+  return 0;
 }
 
 export function toBoolean(value: TagScalarValue | undefined): boolean {
@@ -470,12 +508,19 @@ export function getBindingValue(
   return value as TagScalarValue | undefined;
 }
 
+/**
+ * Range of the variable bound to `key`, from its configured min/max. Every
+ * range widget (gauge, thermometer, level indicator, slider, fan...) should
+ * use this so they all follow the variable; `fallback` is the widget's own
+ * default when the variable has no min/max.
+ */
 export function getBindingNumericRange(
   data: PlantAssetNodeData,
   key: string,
+  fallback: Readonly<NumericRange> = DEFAULT_NUMERIC_RANGE,
 ): NumericRange {
   const tag = getBindingTag(data, key);
-  return resolveNumericRange(tag?.min, tag?.max);
+  return resolveNumericRange(tag?.min, tag?.max, fallback);
 }
 
 export function getBindingUnit(data: PlantAssetNodeData, key: string): string {
