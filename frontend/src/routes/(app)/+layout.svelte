@@ -3,7 +3,7 @@
   import { page } from "$app/stores";
   import { browser } from "$app/environment";
   import { resolveTagStreamWsEndpoint } from "$lib/core/ws/resolve-ws-endpoint";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { get } from "svelte/store";
   import {
@@ -133,6 +133,7 @@
     updateView,
   } from "$lib/features/views/api/views-api";
   import {
+    canvasContentFingerprint,
     deserializeCanvasState,
     serializeCanvasState,
     type CanvasMode,
@@ -270,6 +271,8 @@
   let inspectorDockVisible = $state(true);
   let allowConfirmedLeaveNavigation = false;
   let bypassLeaveViewGuard = false;
+  /** Fingerprint of the canvas as it is stored on the server (last load or save). */
+  let savedCanvasFingerprint = $state<string | null>(null);
   let previousTagValues = $state.raw<Record<string, TagScalarValue>>({});
   let graphLiveValuesRequestSerial = 0;
   const transparentDragImage: HTMLImageElement | null = browser
@@ -777,6 +780,13 @@
       replaceViewInState(view);
       canvasMode = "edit";
       loadedViewId = view.id;
+      // Baseline for unsaved-changes detection: the canvas as loaded from the
+      // server. Taken again after a tick, once the graph has settled.
+      savedCanvasFingerprint = canvasContentFingerprint(graphNodes, graphEdges);
+      await tick();
+      if (requestId === viewEditorRequestSerial) {
+        savedCanvasFingerprint = canvasContentFingerprint(graphNodes, graphEdges);
+      }
     } catch (error) {
       if (requestId !== viewEditorRequestSerial) {
         return;
@@ -788,6 +798,7 @@
       graphViewportApplyNonce += 1;
       previousTagValues = {};
       loadedViewId = null;
+      savedCanvasFingerprint = null;
       viewEditorError =
         error instanceof Error && error.message
           ? error.message
@@ -909,6 +920,7 @@
     }
 
     viewSaveLoading = true;
+    const savingFingerprint = canvasContentFingerprint(graphNodes, graphEdges);
     try {
       const updated = await updateView(activeView.id, {
         name: activeView.name,
@@ -917,6 +929,7 @@
         canvas_json: serializeCanvasState(graphNodes, graphEdges, graphViewport),
       });
       replaceViewInState(updated);
+      savedCanvasFingerprint = savingFingerprint;
       snackbarStore.success("View saved.");
     } catch (error) {
       const duplicateMessage = extractDuplicateViewMessage(error);
@@ -2302,6 +2315,14 @@
       : null,
   );
 
+  /** True when the open view has canvas changes that Save has not stored yet. */
+  const hasUnsavedViewChanges = $derived(
+    rightPaneMode === "view-editor" &&
+      loadedViewId !== null &&
+      savedCanvasFingerprint !== null &&
+      canvasContentFingerprint(graphNodes, graphEdges) !== savedCanvasFingerprint,
+  );
+
   afterNavigate(() => {
     allowConfirmedLeaveNavigation = false;
     bypassLeaveViewGuard = false;
@@ -2320,6 +2341,10 @@
     if (from.url.pathname === to.url.pathname) {
       return;
     }
+    // Nothing to lose: let the navigation through without asking.
+    if (!hasUnsavedViewChanges) {
+      return;
+    }
 
     cancel();
     pendingNavigationIntent = {
@@ -2331,6 +2356,14 @@
 
   onMount(() => {
     realtimeProvider.start();
+    // Closing or reloading the tab with unsaved view changes asks the browser to confirm.
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsavedViewChanges) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
   });
 
   onDestroy(() => {
@@ -2643,6 +2676,7 @@
             view={activeView}
             {canvasMode}
             saving={viewSaveLoading}
+            dirty={hasUnsavedViewChanges}
             canOrderSelection={canOrderSelectedGraphNodes}
             onBackToViewsList={() => goto("/views")}
             onToggleCanvasMode={toggleCanvasMode}

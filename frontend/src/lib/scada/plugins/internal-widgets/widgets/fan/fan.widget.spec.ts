@@ -7,6 +7,7 @@ function fanData(min?: number, max?: number): PlantAssetNodeData {
   return {
     assetKind: "fan",
     title: "Fan",
+    sourceNode: { id: "tag-1", name: "Speed", path: "/Speed", kind: "tag" },
     bindings: {
       speed: [
         { id: "tag-1", name: "Speed", path: "/Speed", kind: "tag", min, max },

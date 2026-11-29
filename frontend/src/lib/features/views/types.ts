@@ -138,3 +138,91 @@ export function deserializeCanvasState(canvasJson: string): {
     return { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
   }
 }
+
+const VOLATILE_NODE_KEYS = new Set([
+  "selected",
+  "dragging",
+  "resizing",
+  "measured",
+  "internals",
+  "positionAbsolute",
+]);
+const VOLATILE_NODE_DATA_KEYS = new Set([
+  "liveValue",
+  "liveValues",
+  "onWriteValue",
+  "onWriteBindingValue",
+  "onWidgetEvent",
+  "onOpenBindingConfig",
+  "interactionMode",
+  "graphReadOnly",
+  "connectDraftActive",
+]);
+const VOLATILE_EDGE_KEYS = new Set(["selected"]);
+
+function sortedJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => sortedJson(item));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value as NodeRecord)
+        .sort()
+        .filter((key) => typeof (value as NodeRecord)[key] !== "function")
+        .map((key) => [key, sortedJson((value as NodeRecord)[key])]),
+    );
+  }
+  if (typeof value === "number") {
+    return Math.round(value * 100) / 100;
+  }
+  return value;
+}
+
+/** Bound tags only matter by id: their metadata is refreshed from the server. */
+function tagIdOnly(tag: unknown): unknown {
+  if (tag && typeof tag === "object" && "id" in (tag as NodeRecord)) {
+    return (tag as NodeRecord).id;
+  }
+  return tag;
+}
+
+/**
+ * A comparable fingerprint of what Save persists for a view canvas: widgets
+ * (position, size, label, bindings, configuration, events) and connectors.
+ * It leaves out the viewport (pan and zoom), selection, live values and other
+ * runtime-only state, so it only changes when there is something worth saving.
+ */
+export function canvasContentFingerprint(nodes: Node[], edges: Edge[]): string {
+  const normalizedNodes = nodes.map((node) => {
+    const record: NodeRecord = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (!VOLATILE_NODE_KEYS.has(key)) record[key] = value;
+    }
+    const data: NodeRecord = {};
+    for (const [key, value] of Object.entries((node.data ?? {}) as NodeRecord)) {
+      if (VOLATILE_NODE_DATA_KEYS.has(key)) continue;
+      if (key === "sourceNode") {
+        data[key] = tagIdOnly(value);
+      } else if (key === "bindings" && value && typeof value === "object") {
+        data[key] = Object.fromEntries(
+          Object.entries(value as Record<string, unknown>).map(([bindingKey, tags]) => [
+            bindingKey,
+            Array.isArray(tags) ? tags.map((tag) => tagIdOnly(tag)) : tags,
+          ]),
+        );
+      } else {
+        data[key] = value;
+      }
+    }
+    record.data = data;
+    return record;
+  });
+  const normalizedEdges = edges.map((edge) => {
+    const record: NodeRecord = {};
+    for (const [key, value] of Object.entries(edge)) {
+      if (!VOLATILE_EDGE_KEYS.has(key)) record[key] = value;
+    }
+    return record;
+  });
+  return JSON.stringify(sortedJson({ nodes: normalizedNodes, edges: normalizedEdges }));
+}

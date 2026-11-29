@@ -17,6 +17,8 @@
     view: ScadaView | null;
     canvasMode: CanvasMode;
     saving?: boolean;
+    /** The canvas has changes that are not saved yet. */
+    dirty?: boolean;
     canOrderSelection?: boolean;
     onBackToViewsList: () => void;
     onToggleCanvasMode: () => void;
@@ -32,6 +34,7 @@
     view,
     canvasMode,
     saving = false,
+    dirty = false,
     canOrderSelection = false,
     onBackToViewsList,
     onToggleCanvasMode,
@@ -55,8 +58,20 @@
       onclick={onBackToViewsList}
     />
     <div>
-      <div class="text-sm font-semibold text-foreground">{view?.name ?? "Untitled view"}</div>
-      <div class="text-xs text-muted-foreground">View Editor</div>
+      <div class="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+        <span>{view?.name ?? "Untitled view"}</span>
+        {#if dirty}
+          <span
+            class="inline-block size-2 rounded-full bg-amber-500"
+            title="Unsaved changes"
+            aria-label="Unsaved changes"
+            role="status"
+          ></span>
+        {/if}
+      </div>
+      <div class="text-xs text-muted-foreground">
+        {dirty ? "View Editor · Unsaved changes" : "View Editor"}
+      </div>
     </div>
   </div>
 
