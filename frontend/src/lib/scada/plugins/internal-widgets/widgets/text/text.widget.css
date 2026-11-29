@@ -4,7 +4,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 70px;
+  /* No fixed min-height: the autoscaled text must fit the body actually shown. */
+  min-height: 0;
 }
 
 .text-value {

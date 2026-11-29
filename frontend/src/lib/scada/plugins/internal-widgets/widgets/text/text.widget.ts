@@ -31,7 +31,7 @@ export const textWidget = declareInternalCustomElementWidget({
     capabilities: {
       keepAspectRatio: false,
       minWidth: 120,
-      minHeight: 50,
+      minHeight: 80,
     },
   },
   tagName: "lirays-widget-text",
