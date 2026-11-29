@@ -1,3 +1,11 @@
+lirays-scada (0.1.2-1) unstable; urgency=medium
+
+  * Views editor: show an unsaved-changes indicator for the canvas.
+  * Fan widget: fall back to a default range when the variable has no min/max.
+  * Text panel: adjust minimum height and widget layout capabilities.
+
+ -- Alejandro <alejandro@lirays-scada.com>  Sat, 28 Nov 2026 21:05:00 -0500
+
 lirays-scada (0.1.1-1) unstable; urgency=medium
 
   * Release packages (.deb, .rpm, tar.gz) for amd64 and arm64 from CI.
