@@ -131,6 +131,9 @@ These are the maintainer's preferences, especially for Rust:
 - Start with the README, this map, and the affected modules; there is no need
   to read the entire repository for every task. If documentation differs from
   the code, verify the implementation and update the relevant documentation.
+- `docs/architecture/content.js` holds the interactive architecture map. When a
+  change moves or renames a file it links, adds a major component, or changes a
+  behavior it describes, update it in the same change.
 - Run `rtk git status --short` before editing and preserve others' changes.
 - To run the server from the repository root:
   `rtk cargo run --bin lirays-scada -- --config settings-dev.yaml`.

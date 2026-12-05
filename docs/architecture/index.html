@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LiRAYS-SCADA · Architecture map</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <span>LiRAYS-SCADA <b>Architecture map</b></span>
+    </div>
+    <nav id="breadcrumb" class="breadcrumb" aria-label="Breadcrumb"></nav>
+    <div class="tools">
+      <div class="search">
+        <input id="search" type="search" placeholder="Search components…" autocomplete="off" aria-label="Search components">
+        <div id="search-results" class="search-results" hidden></div>
+      </div>
+      <button id="tours-btn" class="btn">Reading paths</button>
+      <label class="links-mode" title="Where source links open">
+        Links:
+        <select id="link-mode">
+          <option value="github">GitHub (main)</option>
+          <option value="local">Local files</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="canvas-wrap">
+      <div class="view-head">
+        <div>
+          <span id="level" class="level"></span>
+          <h1 id="view-title"></h1>
+        </div>
+        <button id="up-btn" class="btn ghost" hidden>↑ Up one level</button>
+      </div>
+      <p id="view-intro" class="intro"></p>
+      <div class="diagram-box">
+        <svg id="diagram" role="img" aria-label="Architecture diagram"></svg>
+      </div>
+      <div id="legend" class="legend"></div>
+      <p class="hint">Click a box or an arrow label to read about it. Boxes marked <b>⤵</b> open a deeper diagram (double-click, or use the button in the side panel).</p>
+    </section>
+
+    <aside id="panel" class="panel" aria-live="polite"></aside>
+  </main>
+
+  <script src="content.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

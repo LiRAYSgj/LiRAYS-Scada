@@ -21,6 +21,11 @@ SDK/client packages, proto definitions, and full documentation are maintained in
 
 Visit https://help.lirays.com for full documentation.
 
+Developers new to the codebase can start with the interactive architecture map in
+[`docs/architecture/`](docs/architecture/README.md): open `docs/architecture/index.html`
+in a browser to explore the system from an overview down to individual modules,
+with links to the source and suggested reading paths.
+
 ## Database
 
 Users, access tokens, views, and inbound and outbound connections are stored in a relational
