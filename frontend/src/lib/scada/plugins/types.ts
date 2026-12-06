@@ -65,6 +65,12 @@ export interface WidgetConfigFieldSchema {
   maxItems?: number;
   /** `text` and `textarea` fields: most characters the editor allows. */
   maxLength?: number;
+  /**
+   * `textarea` fields: key of a multiple binding whose variables the text can
+   * show as `{{1}}`, `{{2}}`... (see `binding-tokens.ts`). The inspector offers
+   * the tokens and renumbers them when a variable is removed.
+   */
+  tokensFromBinding?: string;
 }
 
 export interface WidgetManifest {
