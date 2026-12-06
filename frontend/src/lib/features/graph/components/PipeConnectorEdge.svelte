@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { getSmoothStepPath } from "@xyflow/system";
   import type { EdgeProps, Position } from "@xyflow/svelte";
+  import {
+    resolveRoutePoints,
+    routePointsToPath,
+  } from "$lib/features/graph/connector-route";
+  import ConnectorSegmentHandles from "./ConnectorSegmentHandles.svelte";
   import {
     DEFAULT_PIPE_CONNECTOR,
     resolveConnectorData,
@@ -8,6 +12,8 @@
 
   let {
     id,
+    source,
+    target,
     data,
     selected = false,
     sourceX,
@@ -114,16 +120,21 @@
     moveFromHandle(targetX, targetY, targetPosition, targetCapOffset),
   );
 
-  let [path] = $derived(
-    getSmoothStepPath({
-      sourceX: routedSource.x,
-      sourceY: routedSource.y,
-      targetX: routedTarget.x,
-      targetY: routedTarget.y,
-      sourcePosition,
-      targetPosition,
-      borderRadius: Math.max(8, Math.min(28, pipeThickness * 0.8)),
-    }),
+  let resolvedRoute = $derived(
+    resolveRoutePoints(
+      {
+        sourceX: routedSource.x,
+        sourceY: routedSource.y,
+        targetX: routedTarget.x,
+        targetY: routedTarget.y,
+        sourcePosition,
+        targetPosition,
+      },
+      (data as Record<string, unknown> | undefined)?.route,
+    ),
+  );
+  let path = $derived(
+    routePointsToPath(resolvedRoute.points, Math.max(8, Math.min(28, pipeThickness * 0.8))),
   );
   let sourceStubPath = $derived(
     `M ${sourceX} ${sourceY} L ${routedSource.x} ${routedSource.y}`,
@@ -275,3 +286,14 @@
   stroke-width={interactionWidth}
   fill="none"
 />
+
+{#if selected}
+  <ConnectorSegmentHandles
+    edgeId={id}
+    {source}
+    {target}
+    points={resolvedRoute.points}
+    signature={resolvedRoute.signature}
+    route={resolvedRoute.route}
+  />
+{/if}

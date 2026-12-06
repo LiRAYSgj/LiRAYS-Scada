@@ -7,7 +7,6 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { get } from "svelte/store";
   import {
-    addEdge,
     Background,
     ConnectionLineType,
     type Connection,
@@ -42,10 +41,16 @@
     type GraphHistorySnapshot,
   } from "$lib/features/workspace/layout-graph-history";
   import {
-    applyNodeOrderByIds as applyNodeOrderByIdsForGraph,
-    getOrderedNodeIdsByZ,
-    getNextNodeZIndex,
-    normalizeNodeZIndexes,
+    applyStackOrder,
+    edgeStackKey,
+    getNextStackZIndex,
+    getOrderedStackKeys,
+    nodeStackKey,
+    normalizeStackZIndexes,
+    reorderStackKeys,
+    stackOnTop,
+    type StackDirection,
+    type StackKey,
   } from "$lib/features/workspace/layout-graph-order";
   import {
     applyBoundMetadata,
@@ -449,6 +454,7 @@
     clearWidgetHandlers();
     graphNodes = hydrateCanvasNodes(cloned.nodes);
     graphEdges = normalizeConnectorEdges(cloned.edges).edges;
+    normalizeGraphStackOrder();
     syncGraphCounters(graphNodes, graphEdges);
     previousTagValues = {};
     applyingGraphHistory = false;
@@ -512,7 +518,6 @@
     const sourceEdges = cloneForHistory(graphClipboard.edges);
     const idMap = new SvelteMap<string, string>();
     const pastedNodes: Node[] = [];
-    let nextZIndex = getNextNodeZIndex(graphNodes);
 
     for (const sourceNode of sourceNodes) {
       graphNodeCounter += 1;
@@ -532,7 +537,6 @@
       const pastedNode = enforceNodeMinSize({
         ...sourceNode,
         id: nextId,
-        zIndex: nextZIndex,
         selected: true,
         position: {
           x: sourceNode.position.x + positionOffset,
@@ -541,7 +545,6 @@
         data: hydratePlantAssetNodeData(nextId, nextData),
       });
       pastedNodes.push(pastedNode);
-      nextZIndex += 1;
     }
 
     const pastedEdges: Edge[] = [];
@@ -560,21 +563,26 @@
         selected: false,
       });
     }
-    const normalizedPastedEdges = normalizeConnectorEdges(pastedEdges).edges;
+    const stackedPaste = stackOnTop(
+      graphNodes,
+      graphEdges,
+      pastedNodes,
+      normalizeConnectorEdges(pastedEdges).edges,
+    );
 
     graphNodes = [
       ...graphNodes.map((node) => ({
         ...node,
         selected: false,
       })),
-      ...pastedNodes,
+      ...stackedPaste.nodes,
     ];
     graphEdges = [
       ...graphEdges.map((edge) => ({
         ...edge,
         selected: false,
       })),
-      ...normalizedPastedEdges,
+      ...stackedPaste.edges,
     ];
     inspectorDockVisible = true;
     queueGraphHistorySnapshot(0);
@@ -670,7 +678,7 @@
   }
 
   function hydrateCanvasNodes(nodes: Node[]): Node[] {
-    const result = normalizeNodeZIndexes(nodes.map((node) => {
+    return nodes.map((node) => {
       if (node.type !== "plantAsset") {
         return node;
       }
@@ -680,8 +688,16 @@
         ...enforceNodeMinSize(node),
         data: hydratePlantAssetNodeData(node.id, data),
       };
-    }));
-    return result.nodes;
+    });
+  }
+
+  /** Normalizes the shared node/edge stacking order to 1..N. */
+  function normalizeGraphStackOrder(): void {
+    const result = normalizeStackZIndexes(graphNodes, graphEdges);
+    if (result.changed) {
+      graphNodes = result.nodes;
+      graphEdges = result.edges;
+    }
   }
 
   function replaceViewInState(nextView: ScadaView): void {
@@ -770,6 +786,7 @@
       void refreshGraphLiveValuesFromBackend(requestId);
       void refreshGraphBindingMetadataFromBackend(requestId);
       graphEdges = normalizeConnectorEdges(canvas.edges).edges;
+      normalizeGraphStackOrder();
       graphViewport = resolveInitialEditorViewport(
         canvas.viewport,
         graphNodes,
@@ -1324,10 +1341,11 @@
     return match.data as PlantAssetNodeData;
   }
 
-  function applyNodeOrderByIds(orderedIds: string[]): void {
-    const result = applyNodeOrderByIdsForGraph(graphNodes, orderedIds);
+  function applyGraphStackOrder(orderedKeys: StackKey[]): void {
+    const result = applyStackOrder(graphNodes, graphEdges, orderedKeys);
     if (result.changed) {
       graphNodes = result.nodes;
+      graphEdges = result.edges;
     }
   }
 
@@ -1829,7 +1847,7 @@
       id: nodeId,
       type: "plantAsset",
       position,
-      zIndex: getNextNodeZIndex(graphNodes),
+      zIndex: getNextStackZIndex(graphNodes, graphEdges),
       ...getAssetMinDimensions(assetKind),
       data: {
         symbolId: nodeId,
@@ -1872,18 +1890,31 @@
     queueGraphHistorySnapshot(0);
   }
 
-  function handleConnect(connection: Connection): void {
+  /**
+   * Svelte Flow adds the edge returned here itself, so this is where the
+   * connector gets its style and its place on top of the stacking order.
+   */
+  function handleBeforeConnect(connection: Connection): Edge | null {
     if (!canDropToCanvas) {
-      return;
+      return null;
     }
 
     const orientedConnection = orientConnectionFromDragStart(connection);
 
     graphEdgeCounter += 1;
-    graphEdges = addEdge(
-      createDefaultConnectorEdge(orientedConnection, `pipe-${graphEdgeCounter}`),
-      graphEdges,
-    );
+    return {
+      ...createDefaultConnectorEdge(
+        orientedConnection,
+        `pipe-${graphEdgeCounter}`,
+      ),
+      zIndex: getNextStackZIndex(graphNodes, graphEdges),
+    };
+  }
+
+  function handleConnect(): void {
+    if (!canDropToCanvas) {
+      return;
+    }
     queueGraphHistorySnapshot(0);
   }
 
@@ -2177,65 +2208,30 @@
     }
   }
 
-  function reorderSelectedGraphNodes(
-    direction: "back" | "backward" | "forward" | "front",
-  ): void {
+  function reorderSelectedGraphNodes(direction: StackDirection): void {
     if (canvasMode !== "edit") {
       return;
     }
 
-    const selectedIds = new SvelteSet(
-      graphNodes
+    const selectedKeys = new SvelteSet<StackKey>([
+      ...graphNodes
         .filter((node) => Boolean(node.selected))
-        .map((node) => node.id),
+        .map((node) => nodeStackKey(node.id)),
+      ...graphEdges
+        .filter((edge) => Boolean(edge.selected))
+        .map((edge) => edgeStackKey(edge.id)),
+    ]);
+    if (selectedKeys.size === 0) {
+      return;
+    }
+
+    applyGraphStackOrder(
+      reorderStackKeys(
+        getOrderedStackKeys(graphNodes, graphEdges),
+        selectedKeys,
+        direction,
+      ),
     );
-    if (selectedIds.size === 0) {
-      return;
-    }
-
-    const orderedIds = getOrderedNodeIdsByZ(graphNodes);
-
-    if (direction === "front") {
-      const next = [
-        ...orderedIds.filter((id) => !selectedIds.has(id)),
-        ...orderedIds.filter((id) => selectedIds.has(id)),
-      ];
-      applyNodeOrderByIds(next);
-      return;
-    }
-
-    if (direction === "back") {
-      const next = [
-        ...orderedIds.filter((id) => selectedIds.has(id)),
-        ...orderedIds.filter((id) => !selectedIds.has(id)),
-      ];
-      applyNodeOrderByIds(next);
-      return;
-    }
-
-    const shifted = [...orderedIds];
-    if (direction === "forward") {
-      for (let index = shifted.length - 2; index >= 0; index -= 1) {
-        const current = shifted[index];
-        const next = shifted[index + 1];
-        if (selectedIds.has(current) && !selectedIds.has(next)) {
-          shifted[index] = next;
-          shifted[index + 1] = current;
-        }
-      }
-      applyNodeOrderByIds(shifted);
-      return;
-    }
-
-    for (let index = 1; index < shifted.length; index += 1) {
-      const previous = shifted[index - 1];
-      const current = shifted[index];
-      if (selectedIds.has(current) && !selectedIds.has(previous)) {
-        shifted[index - 1] = current;
-        shifted[index] = previous;
-      }
-    }
-    applyNodeOrderByIds(shifted);
   }
 
   function closeMenu(): void {
@@ -2300,7 +2296,8 @@
   const canOrderSelectedGraphNodes = $derived(
     rightPaneMode === "view-editor" &&
       canvasMode === "edit" &&
-      hasSelectedGraphNodes,
+      (hasSelectedGraphNodes ||
+        graphEdges.some((edge) => Boolean(edge.selected))),
   );
   const selectedGraphNodeData = $derived<PlantAssetNodeData | null>(
     selectedGraphNode ? (selectedGraphNode.data as PlantAssetNodeData) : null,
@@ -2755,6 +2752,7 @@
                   onmove={handleFlowMove}
                   onnodedragstart={handleCanvasNodeDragStart}
                   onnodedragstop={handleCanvasNodeDragStop}
+                  onbeforeconnect={handleBeforeConnect}
                   onconnect={handleConnect}
                   onconnectstart={(_event, params: OnConnectStartParams) => {
                     connectStartNodeId = params.nodeId;

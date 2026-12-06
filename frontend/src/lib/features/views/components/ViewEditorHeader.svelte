@@ -45,6 +45,12 @@
     onBringSelectionForward,
     onBringSelectionToFront,
   }: Props = $props();
+
+  function orderTooltip(action: string): string {
+    return canOrderSelection
+      ? `${action} (selected widgets and connectors)`
+      : `${action}: select a widget or connector first`;
+  }
 </script>
 
 <header class="flex items-center justify-between border-b border-border px-4 py-2.5">
@@ -76,38 +82,70 @@
   </div>
 
   <div class="flex items-center gap-1">
-    <Button
-      variant="icon"
-      icon={SendToBack}
-      title="Send selected widgets to back"
-      ariaLabel="Send selected widgets to back"
-      disabled={!canOrderSelection}
-      onclick={onSendSelectionToBack}
-    />
-    <Button
-      variant="icon"
-      icon={ArrowDown}
-      title="Send selected widgets backward"
-      ariaLabel="Send selected widgets backward"
-      disabled={!canOrderSelection}
-      onclick={onSendSelectionBackward}
-    />
-    <Button
-      variant="icon"
-      icon={ArrowUp}
-      title="Bring selected widgets forward"
-      ariaLabel="Bring selected widgets forward"
-      disabled={!canOrderSelection}
-      onclick={onBringSelectionForward}
-    />
-    <Button
-      variant="icon"
-      icon={BringToFront}
-      title="Bring selected widgets to front"
-      ariaLabel="Bring selected widgets to front"
-      disabled={!canOrderSelection}
-      onclick={onBringSelectionToFront}
-    />
+    <!-- Custom tooltip: native `title` is not shown on disabled buttons. -->
+    <span class="group/tip relative inline-flex">
+      <Button
+        variant="icon"
+        icon={SendToBack}
+        ariaLabel="Send to back"
+        disabled={!canOrderSelection}
+        onclick={onSendSelectionToBack}
+      />
+      <span
+        role="tooltip"
+        class="pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity delay-200 group-hover/tip:opacity-100"
+      >
+        {orderTooltip("Send to back")}
+      </span>
+    </span>
+    <!-- Custom tooltip: native `title` is not shown on disabled buttons. -->
+    <span class="group/tip relative inline-flex">
+      <Button
+        variant="icon"
+        icon={ArrowDown}
+        ariaLabel="Send backward"
+        disabled={!canOrderSelection}
+        onclick={onSendSelectionBackward}
+      />
+      <span
+        role="tooltip"
+        class="pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity delay-200 group-hover/tip:opacity-100"
+      >
+        {orderTooltip("Send backward")}
+      </span>
+    </span>
+    <!-- Custom tooltip: native `title` is not shown on disabled buttons. -->
+    <span class="group/tip relative inline-flex">
+      <Button
+        variant="icon"
+        icon={ArrowUp}
+        ariaLabel="Bring forward"
+        disabled={!canOrderSelection}
+        onclick={onBringSelectionForward}
+      />
+      <span
+        role="tooltip"
+        class="pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity delay-200 group-hover/tip:opacity-100"
+      >
+        {orderTooltip("Bring forward")}
+      </span>
+    </span>
+    <!-- Custom tooltip: native `title` is not shown on disabled buttons. -->
+    <span class="group/tip relative inline-flex">
+      <Button
+        variant="icon"
+        icon={BringToFront}
+        ariaLabel="Bring to front"
+        disabled={!canOrderSelection}
+        onclick={onBringSelectionToFront}
+      />
+      <span
+        role="tooltip"
+        class="pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity delay-200 group-hover/tip:opacity-100"
+      >
+        {orderTooltip("Bring to front")}
+      </span>
+    </span>
     <Button
       variant={canvasMode === "edit" ? "outline-accent" : "outline-muted"}
       icon={canvasMode === "edit" ? BugPlay : Square}
