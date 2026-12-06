@@ -792,7 +792,7 @@
         minZoom={CANVAS_MIN_ZOOM}
         maxZoom={CANVAS_MAX_ZOOM}
         zoomOnDoubleClick={false}
-        panOnDrag={false}
+        panOnDrag={[1]}
         panOnScroll={false}
         colorMode={$theme ?? "light"}
         class="h-full w-full"
