@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::FutureExt;
+use lirays_scada_proto::namespace::v1::EventBatch;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbErr, DeriveIden, FromQueryResult, StatementBuilder,
     sea_query::{Alias, ColumnDef, Expr, Order, Query, SelectStatement, Table},
@@ -15,7 +16,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
-    sync::{Mutex, watch},
+    sync::{Mutex, mpsc, watch},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -25,7 +26,7 @@ use uuid::Uuid;
 use crate::{
     db::{create_table_if_missing, large_text},
     http::ApiResponseEmpty,
-    plugin_form::{PluginDescriptor, redact_secrets},
+    plugin_form::{ConfigError, PluginDescriptor, redact_secrets},
     rtdata::variable::VariableManager,
 };
 
@@ -50,7 +51,18 @@ pub trait PluginKind: Send + Sync + 'static {
         plugin: &Self::Plugin,
         instance_id: &str,
         config: &Value,
-    ) -> Result<Self::Prepared, String>;
+    ) -> Result<Self::Prepared, ConfigError>;
+
+    /// Validates a prepared configuration against the other saved instances of this kind,
+    /// given as `(name, config)`. Runs under the lifecycle lock, so concurrent saves are
+    /// checked one after another.
+    fn validate_with_others(
+        _name: &str,
+        _config: &Value,
+        _others: &[(String, Value)],
+    ) -> Result<(), String> {
+        Ok(())
+    }
 
     /// Runs until `cancel` fires, reporting through `status`. Returning while the
     /// state is still `running` is reported as an unexpected termination.
@@ -60,6 +72,18 @@ pub trait PluginKind: Send + Sync + 'static {
         cancel: CancellationToken,
         status: watch::Sender<InstanceStatus>,
     ) -> impl Future<Output = ()> + Send + 'static;
+}
+
+/// `first` plus every event batch already queued behind it.
+pub(super) fn drain_events(
+    events: &mut mpsc::Receiver<Arc<EventBatch>>,
+    first: Arc<EventBatch>,
+) -> Vec<Arc<EventBatch>> {
+    let mut batches = vec![first];
+    while let Ok(batch) = events.try_recv() {
+        batches.push(batch);
+    }
+    batches
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -169,7 +193,7 @@ pub struct PluginCollection {
 
 #[derive(Debug)]
 pub enum InstanceError {
-    Validation(String),
+    Validation(ConfigError),
     NotFound,
     Database(DbErr),
     Stopping,
@@ -184,7 +208,10 @@ impl From<DbErr> for InstanceError {
 impl IntoResponse for InstanceError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            Self::Validation(message) => (StatusCode::BAD_REQUEST, message),
+            Self::Validation(ConfigError { field, message }) => {
+                let body = ApiResponseEmpty::field_error(message, field);
+                return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+            }
             Self::NotFound => (StatusCode::NOT_FOUND, "Instance not found".into()),
             Self::Database(error) => {
                 log::error!("Plugin instance database error: {error}");
@@ -310,7 +337,12 @@ impl<K: PluginKind> PluginManager<K> {
         }
     }
 
-    fn prepare(&self, id: &str, plugin_type: &str, config: &Value) -> Result<K::Prepared, String> {
+    fn prepare(
+        &self,
+        id: &str,
+        plugin_type: &str,
+        config: &Value,
+    ) -> Result<K::Prepared, ConfigError> {
         let plugin = self
             .plugins
             .get(plugin_type)
@@ -418,7 +450,10 @@ impl<K: PluginKind> PluginManager<K> {
             if row.enabled && !runtime.tasks.contains_key(&row.id) {
                 let prepared = serde_json::from_str(&row.config_json)
                     .map_err(|e| e.to_string())
-                    .and_then(|config| self.prepare(&row.id, &row.plugin_type, &config));
+                    .and_then(|config| {
+                        self.prepare(&row.id, &row.plugin_type, &config)
+                            .map_err(|error| error.to_string())
+                    });
                 runtime.tasks.insert(row.id, self.start_task(prepared));
             }
         }
@@ -501,8 +536,8 @@ impl<K: PluginKind> PluginManager<K> {
         if runtime.stopping {
             return Err(InstanceError::Stopping);
         }
-        let mut document =
-            serde_json::to_value(input).map_err(|e| InstanceError::Validation(e.to_string()))?;
+        let mut document = serde_json::to_value(input)
+            .map_err(|e| InstanceError::Validation(e.to_string().into()))?;
         let instance_id = match id {
             Some(id) => {
                 let existing = self.find(id).await?.ok_or(InstanceError::NotFound)?;
@@ -522,13 +557,25 @@ impl<K: PluginKind> PluginManager<K> {
             None => Uuid::new_v4().to_string(),
         };
         let input: InstanceInput = serde_json::from_value(document)
-            .map_err(|e| InstanceError::Validation(e.to_string()))?;
+            .map_err(|e| InstanceError::Validation(e.to_string().into()))?;
         if input.name.trim().is_empty() {
-            return Err(InstanceError::Validation("Name cannot be blank".into()));
+            return Err(InstanceError::Validation(ConfigError::at(
+                "name",
+                "Name cannot be blank",
+            )));
         }
         let prepared = self
             .prepare(&instance_id, &input.plugin_type, &input.config)
-            .map_err(InstanceError::Validation)?;
+            .map_err(|error| InstanceError::Validation(error.within("config")))?;
+        let others = self
+            .find_all()
+            .await?
+            .into_iter()
+            .filter(|row| row.id != instance_id)
+            .filter_map(|row| Some((row.name, serde_json::from_str(&row.config_json).ok()?)))
+            .collect::<Vec<_>>();
+        K::validate_with_others(input.name.trim(), &input.config, &others)
+            .map_err(|error| InstanceError::Validation(error.into()))?;
         let row = Row {
             id: instance_id,
             name: input.name.trim().into(),

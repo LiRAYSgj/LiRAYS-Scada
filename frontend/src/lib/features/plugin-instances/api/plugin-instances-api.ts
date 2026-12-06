@@ -4,12 +4,25 @@ import type {
   PluginInstance,
   PluginInstanceInput,
   PluginInstanceUpdate,
+  VariableType,
 } from "../types";
 
 interface ApiEnvelope<T> {
   success: boolean;
   data?: T;
   message?: string;
+  field?: string;
+}
+
+/** A rejected request; `field` is the dotted path of the input at fault, such as `config.target.host`. */
+export class PluginInstanceError extends Error {
+  readonly field?: string;
+
+  constructor(message: string, field?: string) {
+    super(message);
+    this.name = "PluginInstanceError";
+    this.field = field;
+  }
 }
 
 async function request<T>(
@@ -34,9 +47,10 @@ async function request<T>(
     );
   }
   if (!response.ok || envelope.success === false) {
-    throw new Error(
+    throw new PluginInstanceError(
       envelope.message ||
         `Request failed: ${response.status} ${response.statusText}`,
+      envelope.field,
     );
   }
   return envelope.data;
@@ -52,6 +66,18 @@ async function requestData<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listPluginCollections(): Promise<PluginCollection[]> {
   return requestData<PluginCollection[]>("/api/plugin-collections");
+}
+
+/** Sorted paths of the variables below `folder`, at any depth, optionally of some types only. */
+export function listNamespaceVariables(
+  folder: string,
+  types: VariableType[] = [],
+): Promise<string[]> {
+  const query = new URLSearchParams({ under: folder });
+  if (types.length > 0) {
+    query.set("types", types.join(","));
+  }
+  return requestData<string[]>(`/api/namespace/variables?${query}`);
 }
 
 export function listPluginInstances(

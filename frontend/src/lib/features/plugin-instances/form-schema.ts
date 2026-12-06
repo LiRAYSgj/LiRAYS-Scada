@@ -100,8 +100,17 @@ export function createFormValues(
   return values;
 }
 
+/** Absolute namespace path without empty segments; wildcards and brackets are checked by the server. */
+const NAMESPACE_PATH = /^(\/[^/]+)+$/;
+const PATH_ERROR = "Must be an absolute path such as /plant/temperature";
+
 function leafSchema(field: FormField): z.ZodType {
   switch (field.type) {
+    case "tag":
+      return z
+        .string({ error: "Must be text" })
+        .trim()
+        .regex(NAMESPACE_PATH, { error: PATH_ERROR });
     case "number": {
       let schema = z.number({ error: "Must be a number" });
       if (field.integer) {
@@ -121,20 +130,16 @@ function leafSchema(field: FormField): z.ZodType {
     }
     case "select": {
       const allowed = (field.options ?? []).map((option) => option.value);
-      return z
-        .string()
-        .refine((value) => allowed.includes(value), {
-          error: "Choose a valid option",
-        });
+      return z.string().refine((value) => allowed.includes(value), {
+        error: "Choose a valid option",
+      });
     }
     case "boolean":
       return z.boolean();
     case "json":
-      return z
-        .string()
-        .refine((text) => parseJsonObject(text) !== null, {
-          error: "Must be a JSON object",
-        });
+      return z.string().refine((text) => parseJsonObject(text) !== null, {
+        error: "Must be a JSON object",
+      });
     default:
       return z.string({ error: "Must be text" });
   }
@@ -143,6 +148,57 @@ function leafSchema(field: FormField): z.ZodType {
 export interface ValidateOptions {
   /** Empty secrets keep their stored value when editing an existing instance. */
   keepEmptySecrets?: boolean;
+}
+
+/**
+ * Whether a dotted path such as `variables.0.path` names a visible field, so an error
+ * reported for it by the server can be shown next to that field.
+ */
+export function isVisibleFieldPath(
+  fields: FormField[],
+  values: FormValues,
+  path: string,
+): boolean {
+  const [key, ...rest] = path.split(".");
+  const field = fields.find((candidate) => candidate.key === key);
+  if (!field || !isFieldVisible(field, values)) {
+    return false;
+  }
+  if (rest.length === 0) {
+    return true;
+  }
+  const value = values[field.key];
+  if (field.type === "group") {
+    return isVisibleFieldPath(
+      field.fields ?? [],
+      isRecord(value) ? value : {},
+      rest.join("."),
+    );
+  }
+  const [index, ...inner] = rest;
+  const item = Array.isArray(value) ? value[Number(index)] : undefined;
+  return (
+    field.type === "list" &&
+    /^\d+$/.test(index) &&
+    isRecord(item) &&
+    inner.length > 0 &&
+    isVisibleFieldPath(field.fields ?? [], item, inner.join("."))
+  );
+}
+
+/** The value at a dotted path of form values; `undefined` when the path is missing. */
+export function valueAtPath(values: FormValues, path: string): unknown {
+  let current: unknown = values;
+  for (const key of path.split(".")) {
+    if (Array.isArray(current) && /^\d+$/.test(key)) {
+      current = current[Number(key)];
+    } else if (isRecord(current)) {
+      current = current[key];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
 }
 
 /** Validates visible fields; errors are keyed by dotted paths such as `variables.0.path`. */
@@ -182,13 +238,16 @@ export function validateFormValues(
             ? "Add at least one entry"
             : `Add at least ${minItems} entries`;
       }
-      items.forEach((item, index) => {
-        if (field.type === "tag_list") {
-          if (typeof item !== "string" || item.trim() === "") {
-            errors[`${path}.${index}`] = "Must not be empty";
-          }
-          return;
+      if (field.type === "tag_list") {
+        const invalid = items
+          .map((item) => String(item).trim())
+          .find((item) => item !== "" && !NAMESPACE_PATH.test(item));
+        if (invalid !== undefined && !errors[path]) {
+          errors[path] = `${PATH_ERROR}: ${String(invalid)}`;
         }
+        continue;
+      }
+      items.forEach((item, index) => {
         Object.assign(
           errors,
           validateFormValues(

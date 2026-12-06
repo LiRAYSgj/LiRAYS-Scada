@@ -39,6 +39,9 @@ and **Axum** for HTTP and WebSocket. The Cargo package is named `scada`.
 | `src/http/resources/inbound/` | Inbound `PluginKind` (batch loop) and admin routes. |
 | `src/outbound/` | Compile-time outbound plugin traits, registry, and the optional UDP example. |
 | `src/http/resources/outbound/` | Outbound `PluginKind`, admin routes, and the subscription/polling runner with retries. |
+| `src/processor/` | Compile-time processor traits (`ProcessorPlugin`, `Processor`), registry, and the built-ins, each behind its own feature: `aggregate`, `linear_scale`, `threshold`, `pid`. |
+| `src/http/resources/processor/` | Processor `PluginKind` (ports, params, trigger), admin routes, the on-change/periodic runner, and cycle detection between processors. |
+| `src/http/resources/namespace.rs` | Admin namespace queries for forms: variable paths below a folder, filtered by type. |
 | `src/rtdata/pattern.rs` | Namespace path patterns with `*` and `**` wildcards. |
 | `src/db.rs` | Database selection from settings, connection, and portable table helpers. |
 | `src/settings/` | YAML configuration and environment variables; precedence: environment, file, defaults. |
@@ -60,7 +63,7 @@ and **Axum** for HTTP and WebSocket. The Cargo package is named `scada`.
   through `VariableStore` (`src/rtdata/store.rs`); keep fjall types out of
   `VariableManager`. Namespace changes are fsynced on commit. Values are cached in memory, and pending changes are
   persisted periodically. Graceful shutdown also requests a flush.
-- **SeaORM** stores users, personal access tokens, views, and inbound and outbound connections
+- **SeaORM** stores users, personal access tokens, views, inbound and outbound connections, and processors
   in SQLite (`data_dir/static.db`, default), PostgreSQL, or MySQL/MariaDB,
   selected by the `database` settings in `src/db.rs`. Schema initialization lives
   in the corresponding resources through `ensure_schema`; build tables and
@@ -73,16 +76,22 @@ and **Axum** for HTTP and WebSocket. The Cargo package is named `scada`.
 - The backend embeds `frontend/build` at compile time through `include_dir!`
   and serves those files. This is a build dependency even for backend-only work.
 
-- Inbound connections yield typed values at canonical namespace paths. `VariableManager::apply_inbound`
-  validates a whole batch, creates missing folders/variables, and uses existing
-  persistence and events. Numeric variables it creates take the `min` and `max`
+- Inbound connections yield typed values at canonical namespace paths. `VariableManager::apply_values`
+  validates a whole `ValueBatch`, creates missing folders/variables, and uses existing
+  persistence and events; inbound connections and processors write through it. Numeric variables it creates take the `min` and `max`
   entries (exactly those names) of `InboundConnection::variable_params` as limits. Stop inbound connections before the shutdown flush.
 - Outbound connections select variables by path patterns, read them by event
   subscription or polling, and delegate publishing to plugins. Stop them after
-  inbound connections and before the shutdown flush.
-- Swagger UI at `/swagger` documents inbound and outbound connection CRUD. The simulator
-  and the UDP outbound example are selected by the default `simulator` and `udp`
-  Cargo features.
+  processors and before the shutdown flush.
+- Processors bind ports to exact paths, run on change (trailing-edge window) and/or
+  periodically, always read inputs with `VariableManager::snapshot` (events only
+  trigger), and write outputs with `apply_values`. Saves that close a cycle between
+  processors are rejected through `PluginKind::validate_with_others`, which runs under
+  the manager's lifecycle lock. Stop processors after inbound connections.
+- Swagger UI at `/swagger` documents inbound, processor, and outbound CRUD and the
+  namespace variables query. The simulator, the UDP outbound example, and each built-in
+  processor are selected by default Cargo features of the same name: `simulator`,
+  `udp`, `aggregate`, `linear_scale`, `pid`, and `threshold`.
 - Plugins describe their configuration form with `descriptor()` using
   `src/plugin_form.rs`; `GET /api/plugin-collections` exposes every instance
   collection and its forms, and the frontend renders them generically, so new
@@ -107,6 +116,13 @@ These are the maintainer's preferences, especially for Rust:
 - Do not add layers, traits, wrappers, or generalizations for hypothetical
   requirements. Follow the existing structure and keep changes focused on
   the task.
+- Reuse before adding. Before writing new code for a feature, look for existing
+  code that already does the job or can do it with a small change that breaks
+  nothing else (an extra parameter, a widened type, a hook with a default, a
+  helper moved to a shared module), and prefer that refactor over a parallel
+  implementation. A feature should grow the code base only by what is truly new.
+  If a refactor would change an external contract (API, configuration format,
+  proto), say so and ask before doing it.
 - Add tests when they provide real value: regressions, domain rules, validation,
   permissions, persistence, or relevant asynchronous behavior. Avoid trivial
   tests that merely reproduce the implementation, and do not automatically

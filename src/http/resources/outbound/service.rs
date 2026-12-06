@@ -85,9 +85,12 @@ mod tests {
     use super::*;
     use crate::{
         http::resources::plugin_instances::{InstanceState, PluginKind, ensure_schema},
-        inbound::InboundBatch,
         outbound::{OutboundBatch, OutboundConnection, OutboundPlugin},
-        rtdata::{metrics::Metrics, variable::VariableManager},
+        plugin_form::ConfigError,
+        rtdata::{
+            metrics::Metrics,
+            variable::{ValueBatch, VariableManager},
+        },
     };
     use lirays_scada_proto::namespace::v1::{Value as ProtoValue, VarIdValue, value::Typed};
     use sea_orm::Database;
@@ -116,7 +119,11 @@ mod tests {
         fn kind(&self) -> &'static str {
             "capture"
         }
-        fn create(&self, _: &str, target: &Value) -> Result<Box<dyn OutboundConnection>, String> {
+        fn create(
+            &self,
+            _: &str,
+            target: &Value,
+        ) -> Result<Box<dyn OutboundConnection>, ConfigError> {
             if !target.is_object() {
                 return Err("target must be an object".into());
             }
@@ -190,7 +197,7 @@ mod tests {
         }
     }
 
-    async fn apply_inbound(variables: &VariableManager, values: &[(&str, i64)]) {
+    async fn apply_values(variables: &VariableManager, values: &[(&str, i64)]) {
         let values = values
             .iter()
             .map(|(path, n)| VarIdValue {
@@ -200,10 +207,7 @@ mod tests {
                 }),
             })
             .collect();
-        variables
-            .apply_inbound(InboundBatch { values })
-            .await
-            .unwrap();
+        variables.apply_values(ValueBatch { values }).await.unwrap();
     }
 
     async fn next(
@@ -236,20 +240,20 @@ mod tests {
             mut published,
             ..
         } = setup().await;
-        apply_inbound(&variables, &[("/plant/a", 1), ("/other/a", 1)]).await;
+        apply_values(&variables, &[("/plant/a", 1), ("/other/a", 1)]).await;
         let config = json!({"variables":["/plant/*"],"mode":{"type":"subscription"},"target":{}});
         let instance = manager.save(None, input(config)).await.unwrap();
         assert_eq!(next(&mut published).await, owned(&[("/plant/a", 1)]));
 
-        apply_inbound(&variables, &[("/other/a", 2), ("/plant/b", 5)]).await;
+        apply_values(&variables, &[("/other/a", 2), ("/plant/b", 5)]).await;
         assert_eq!(next(&mut published).await, owned(&[("/plant/b", 5)]));
-        apply_inbound(&variables, &[("/plant/nested/c", 1), ("/plant/a", 3)]).await;
+        apply_values(&variables, &[("/plant/nested/c", 1), ("/plant/a", 3)]).await;
         assert_eq!(next(&mut published).await, owned(&[("/plant/a", 3)]));
 
         let disabled: InstanceUpdate = serde_json::from_value(json!({"enabled":false})).unwrap();
         let info = manager.save(Some(&instance.id), disabled).await.unwrap();
         assert!(matches!(info.status.state, InstanceState::Disabled));
-        apply_inbound(&variables, &[("/plant/a", 4)]).await;
+        apply_values(&variables, &[("/plant/a", 4)]).await;
         assert!(
             tokio::time::timeout(Duration::from_millis(300), published.recv())
                 .await
@@ -266,13 +270,13 @@ mod tests {
             mut published,
             ..
         } = setup().await;
-        apply_inbound(&variables, &[("/plant/a", 1), ("/plant/line/b", 2)]).await;
+        apply_values(&variables, &[("/plant/a", 1), ("/plant/line/b", 2)]).await;
         let config = json!({"variables":["/plant/**"],"mode":{"type":"polling","interval_ms":50},"target":{}});
         manager.save(None, input(config)).await.unwrap();
         let expected = owned(&[("/plant/a", 1), ("/plant/line/b", 2)]);
         assert_eq!(next(&mut published).await, expected);
         assert_eq!(next(&mut published).await, expected);
-        apply_inbound(&variables, &[("/plant/a", 7)]).await;
+        apply_values(&variables, &[("/plant/a", 7)]).await;
         let mut latest = next(&mut published).await;
         while latest[0].1 != 7 {
             latest = next(&mut published).await;
@@ -289,7 +293,7 @@ mod tests {
             mut published,
             failures,
         } = setup().await;
-        apply_inbound(&variables, &[("/plant/a", 1), ("/plant/b", 1)]).await;
+        apply_values(&variables, &[("/plant/a", 1), ("/plant/b", 1)]).await;
         failures.store(1, Ordering::SeqCst);
         let config = json!({"variables":["/plant/*"],"mode":{"type":"subscription"},"target":{}});
         let instance = manager.save(None, input(config)).await.unwrap();
@@ -301,7 +305,7 @@ mod tests {
             Some("destination unavailable")
         );
 
-        apply_inbound(&variables, &[("/plant/a", 2)]).await;
+        apply_values(&variables, &[("/plant/a", 2)]).await;
         assert_eq!(
             next(&mut published).await,
             owned(&[("/plant/a", 2), ("/plant/b", 1)])

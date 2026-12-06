@@ -1,6 +1,9 @@
 import { PlantAssetKind } from "$lib/features/graph/assets/types";
 import {
+  DECIMAL_PLACES_DEFAULT_CONFIG,
+  DECIMAL_PLACES_FIELD,
   declareInternalCustomElementWidget,
+  formatTagValue,
   escapeHtml,
   getBindingNumericRange,
   getBindingUnit,
@@ -8,7 +11,6 @@ import {
   renderTemplate,
   toNumeric,
   toPercentInRange,
-  toText,
 } from "$lib/scada/plugins/internal-widgets/runtime/widget-runtime";
 import {
   readThresholds,
@@ -127,9 +129,11 @@ export const gaugeWidget = declareInternalCustomElementWidget({
         description:
           "Colors painted on the scale. Values <= a threshold use its color, values above the highest use the default. Without thresholds no bands are drawn.",
       },
+      DECIMAL_PLACES_FIELD,
     ],
     defaultConfig: {
       thresholds: DEFAULT_THRESHOLDS,
+      ...DECIMAL_PLACES_DEFAULT_CONFIG,
     },
     capabilities: {
       minWidth: 240,
@@ -145,7 +149,7 @@ export const gaugeWidget = declareInternalCustomElementWidget({
     const pct = toPercentInRange(raw, range);
     const angle = gaugeAngle(pct);
     const unit = getBindingUnit(data, "value");
-    const valueLabel = toText(raw);
+    const valueLabel = formatTagValue(data, "value", raw);
     const ticksHtml = buildTickLines(30);
     const thresholds = readThresholds(
       data.widgetConfig?.thresholds,

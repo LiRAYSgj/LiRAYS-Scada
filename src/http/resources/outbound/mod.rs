@@ -12,7 +12,7 @@ use super::plugin_instances::{InstanceStatus, PluginKind};
 use crate::{
     http::{AppState, resources::auth::middleware::admin_only},
     outbound::OutboundPlugin,
-    plugin_form::{FieldKind, FormField, PluginDescriptor},
+    plugin_form::{ConfigError, FieldKind, FolderDrop, FormField, PluginDescriptor},
     rtdata::variable::VariableManager,
 };
 
@@ -40,7 +40,7 @@ impl PluginKind for OutboundConnections {
             fields: Some(vec![
                 FormField::new("variables", "Variables", FieldKind::TagList)
                     .required()
-                    .folder_as_pattern()
+                    .folder_drop(FolderDrop::Pattern)
                     .description("Paths or patterns; * matches one segment and ** any depth."),
                 FormField::new(
                     "mode",
@@ -78,7 +78,7 @@ impl PluginKind for OutboundConnections {
         plugin: &Self::Plugin,
         instance_id: &str,
         config: &Value,
-    ) -> Result<Self::Prepared, String> {
+    ) -> Result<Self::Prepared, ConfigError> {
         runner::prepare(plugin, instance_id, config)
     }
 
@@ -132,6 +132,27 @@ mod tests {
                 runner::prepare(&UdpPlugin, "test", &config).is_ok(),
                 "Rejected {config}"
             );
+        }
+    }
+
+    #[test]
+    fn errors_name_the_field_at_fault() {
+        let fields = OutboundConnections::descriptor(&UdpPlugin).fields.unwrap();
+        let mut valid = default_config(&fields);
+        valid["variables"] = json!(["/plant/**"]);
+        valid["target"]["host"] = json!("127.0.0.1");
+        for (pointer, value, field) in [
+            ("/target/host", json!("127.0.0."), "target.host"),
+            ("/target/port", json!(0), "target.port"),
+            ("/variables", json!([]), "variables"),
+            ("/variables", json!(["plant/*"]), "variables"),
+            ("/mode/interval_ms", json!(0), "mode.interval_ms"),
+        ] {
+            let mut config = valid.clone();
+            config["mode"]["type"] = json!("polling");
+            *config.pointer_mut(pointer).unwrap() = value;
+            let error = runner::prepare(&UdpPlugin, "test", &config).err().unwrap();
+            assert_eq!(error.field.as_deref(), Some(field), "{config}");
         }
     }
 }

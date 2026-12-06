@@ -10,6 +10,7 @@ import {
 } from "$lib/features/graph/widget-handlers";
 import type {
   InternalWidgetDeclaration,
+  WidgetConfigFieldSchema,
   WidgetManifest,
 } from "$lib/scada/plugins/types";
 import Mustache from "mustache";
@@ -459,6 +460,50 @@ export function toBoolean(value: TagScalarValue | undefined): boolean {
 
 export function toText(value: TagScalarValue | undefined): string {
   return value === undefined ? "--" : String(value);
+}
+
+const DEFAULT_DECIMAL_PLACES = 2;
+const MAX_DECIMAL_PLACES = 10;
+
+/** Config field of widgets that show a numeric tag value; read it with `formatTagValue`. */
+export const DECIMAL_PLACES_FIELD: WidgetConfigFieldSchema = {
+  key: "decimalPlaces",
+  label: "Decimal Places",
+  type: "number",
+  min: 0,
+  max: MAX_DECIMAL_PLACES,
+  step: 1,
+  description:
+    "Digits shown after the decimal point. Integer variables show none.",
+};
+
+export const DECIMAL_PLACES_DEFAULT_CONFIG = {
+  decimalPlaces: DEFAULT_DECIMAL_PLACES,
+};
+
+/**
+ * Display text of the value of the variable bound to `key`: float values get the
+ * widget's `decimalPlaces` (default 2, clamped to 0-10), integer variables keep
+ * their digits, and non-numeric values are shown as text.
+ */
+export function formatTagValue(
+  data: PlantAssetNodeData,
+  key: string,
+  value: TagScalarValue | undefined,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return toText(value);
+  }
+  if (getBindingTag(data, key)?.dataType === "VAR_DATA_TYPE_INTEGER") {
+    return String(value);
+  }
+  const configured = Number(
+    getWidgetConfigValue(data, "decimalPlaces", DEFAULT_DECIMAL_PLACES),
+  );
+  const places = Number.isFinite(configured)
+    ? Math.min(MAX_DECIMAL_PLACES, Math.max(0, Math.round(configured)))
+    : DEFAULT_DECIMAL_PLACES;
+  return value.toFixed(places);
 }
 
 export function escapeHtml(value: string): string {

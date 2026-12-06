@@ -29,6 +29,9 @@ pub struct ApiResponseEmpty {
     success: bool,
     data: Option<()>,
     message: Option<String>,
+    /// Dotted path of the configuration field a validation error belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field: Option<String>,
 }
 
 impl ApiResponseEmpty {
@@ -37,14 +40,20 @@ impl ApiResponseEmpty {
             success: true,
             data: Some(()),
             message: None,
+            field: None,
         }
     }
 
     pub(crate) fn error(message: String) -> Self {
+        Self::field_error(message, None)
+    }
+
+    pub(crate) fn field_error(message: String, field: Option<String>) -> Self {
         Self {
             success: false,
             data: None,
             message: Some(message),
+            field,
         }
     }
 }

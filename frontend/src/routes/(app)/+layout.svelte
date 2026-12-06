@@ -29,6 +29,7 @@
   import {
     TREE_PATH_DRAG_MIME,
     TREE_PATH_KIND_DRAG_MIME,
+    TREE_PATH_TYPE_DRAG_MIME,
   } from "$lib/features/plugin-instances/tree-path-drag";
   import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM } from "$lib/features/graph/canvas-zoom";
   import WorkspaceConfirmDialogs from "$lib/features/workspace/components/WorkspaceConfirmDialogs.svelte";
@@ -1164,6 +1165,9 @@
         event.dataTransfer.effectAllowed = "copy";
         event.dataTransfer.setData(TREE_PATH_DRAG_MIME, node.path);
         event.dataTransfer.setData(TREE_PATH_KIND_DRAG_MIME, node.kind);
+        if (node.dataType) {
+          event.dataTransfer.setData(TREE_PATH_TYPE_DRAG_MIME, node.dataType);
+        }
         event.dataTransfer.setData("text/plain", node.path);
       }
       return;

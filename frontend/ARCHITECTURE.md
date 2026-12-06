@@ -278,15 +278,24 @@ If you add async loaders here, follow the same serial pattern.
 - Feature folder: `src/lib/features/plugin-instances/`
   - `api/plugin-instances-api.ts`: `GET /api/plugin-collections` plus the
     generic instance CRUD under each collection's `base_path`
-    (today `/api/inbound` and `/api/outbound`).
+    (today `/api/inbound`, `/api/processors` and `/api/outbound`), and
+    `GET /api/namespace/variables` for folder expansion.
   - `types.ts`: mirrors the backend form descriptor (`src/plugin_form.rs`).
   - `form-schema.ts`: pure helpers (defaults, `visible_when`, zod-based
-    validation, submitted config, update patch). Covered by `form-schema.spec.ts`.
-  - `tree-path-drag.ts`: drag payload for dropping tree paths into `tag` fields.
+    validation, submitted config, update patch, resolving server error field
+    paths). Covered by `form-schema.spec.ts`.
+  - Errors: after the first save attempt the form re-validates on every edit. A
+    save the server rejects with a `field` (`PluginInstanceError`) shows its
+    message under that field until the field changes; errors without a visible
+    field appear below the form.
+  - `tree-path-drag.ts`: drag payload for dropping tree paths into `tag` fields,
+    plus pure helpers (type mapping, `accepts` check, duplicate-free append).
   - `components/PluginInstancesPanel.svelte`: owns all state (collections,
     instances, editor draft, dialogs). The layout only renders it.
   - `components/PluginCollectionSection.svelte`: one collapsible section per collection.
   - `components/PluginInstanceEditor.svelte` + `DynamicFields.svelte` (recursive form renderer).
+  - `components/TagListField.svelte`: `tag_list` input; above 50 entries it shows
+    a count and, when opened, a searchable virtualized list with remove buttons.
 - Forms are defined by backend plugins; adding a plugin or a collection needs no
   frontend change. Without a descriptor the config is edited as raw JSON.
 - Submitted configs contain only declared, visible, non-empty fields (plugins
@@ -298,10 +307,14 @@ If you add async loaders here, follow the same serial pattern.
 - The panel has its own unsaved-changes guard (`beforeNavigate` + discard dialog),
   independent of the view-editor leave guard.
 - Tree drag in `integrations` mode only sets the `application/x-lirays-path`
-  payload (plus its node kind); the canvas drop menu and preview are not used.
-  Fields declared with `folder_as_pattern` (the outbound `variables` list)
-  turn a dropped folder into `folder/**`, so the selection includes variables
-  created later; other fields receive the plain path.
+  payload (plus its node kind and, for variables, its data type); the canvas
+  drop menu and preview are not used. A dropped folder becomes `folder/**` in
+  fields with `folder_drop: "pattern"` (the outbound `variables` list), so the
+  selection includes variables created later; with `folder_drop: "expand"`
+  (processor input lists) it becomes the paths of the variables currently
+  below it, filtered by `accepts` and appended without duplicates; other fields
+  receive the plain path. Variables whose type is not in `accepts` are
+  rejected with a message under the field.
 - This does not use `sveltekit-superforms`: nested, runtime-defined schemas are
   validated with zod directly in `form-schema.ts`.
 

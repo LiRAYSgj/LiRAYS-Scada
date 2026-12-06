@@ -3,7 +3,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use lirays_scada_proto::namespace::v1::VarIdValue;
 use serde_json::Value;
 
-use crate::plugin_form::PluginDescriptor;
+use crate::plugin_form::{ConfigError, PluginDescriptor};
 
 #[cfg(feature = "udp")]
 pub mod udp;
@@ -31,7 +31,7 @@ pub trait OutboundPlugin: Send + Sync {
         &self,
         instance_id: &str,
         target: &Value,
-    ) -> Result<Box<dyn OutboundConnection>, String>;
+    ) -> Result<Box<dyn OutboundConnection>, ConfigError>;
 
     /// The form for the `target` configuration. Without one, clients edit raw JSON.
     fn descriptor(&self) -> PluginDescriptor {

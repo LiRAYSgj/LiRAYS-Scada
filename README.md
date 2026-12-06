@@ -28,7 +28,7 @@ with links to the source and suggested reading paths.
 
 ## Database
 
-Users, access tokens, views, and inbound and outbound connections are stored in a relational
+Users, access tokens, views, inbound and outbound connections, and processors are stored in a relational
 database. By default it is the embedded SQLite file `{data_dir}/static.db`, so a
 single binary runs without external services. Larger deployments can point the
 `database` settings section at PostgreSQL, MySQL, or MariaDB instead:
@@ -77,8 +77,7 @@ Use `POST /api/inbound` with:
         "path": "/plant/random",
         "waveform": "random",
         "min": 0,
-        "max": 100,
-        "decimal_places": 2
+        "max": 100
       },
       {
         "path": "/plant/sine",
@@ -86,8 +85,7 @@ Use `POST /api/inbound` with:
         "min": 0,
         "max": 100,
         "period_ms": 5000,
-        "phase_degrees": 0,
-        "decimal_places": 2
+        "phase_degrees": 0
       },
       {
         "path": "/plant/square",
@@ -103,8 +101,7 @@ Use `POST /api/inbound` with:
         "min": 0,
         "max": 100,
         "period_ms": 10000,
-        "phase_degrees": 0,
-        "decimal_places": 2
+        "phase_degrees": 0
       }
     ]
   }
@@ -114,7 +111,7 @@ Use `POST /api/inbound` with:
 The simulator emits one batch containing all configured variables immediately,
 then every `interval_ms` milliseconds (a positive integer, default `1000`). The
 interval is shared by the entire instance. Each variable defines its own absolute
-namespace `path`, `waveform`, inclusive `min` and `max`, and optional `decimal_places`.
+namespace `path`, `waveform`, and inclusive `min` and `max`.
 Equal bounds generate a constant. The list must be nonempty; paths must be
 canonical, unique within the instance, and cannot be parents of other variables.
 Missed ticks are skipped instead of replayed in a burst.
@@ -148,13 +145,11 @@ origin. Delayed samples use actual elapsed monotonic time, so the waveform does
 not slow down when ticks are missed. Choose an interval much shorter than the
 period to observe the waveform; sampling once per period can appear constant.
 
-Optional `decimal_places` (0–15) selects values at that decimal precision within
-`min` and `max`; omit it to retain unrounded floating-point generation. Periodic outputs are
-rounded to the closest allowed value at that precision. Ranges
-with no representable value at that precision, or whose scaled bounds exceed
-exact integer precision in a float, are rejected. Values remain floats, including
-when `decimal_places` is zero. Trailing zeros are a display concern, not stored
-numeric precision.
+Values are unrounded floats. How many decimals are shown is a display setting of
+the view widgets that show a numeric value (gauge, thermometer, level indicator,
+slider, and 7-segment display): `Decimal Places`, default 2, from 0 to 10; integer
+variables show no decimals. Simulator configurations saved with the former
+`decimal_places` key still load, and the key is ignored.
 
 - `GET /api/inbound/plugins`: compiled-in plugin types.
 - `GET /api/inbound` and `GET /api/inbound/{id}`: configuration and status.
@@ -233,8 +228,8 @@ Values are collected while a publish is in progress and only the latest value of
 each variable is kept, so a slow destination delays values without unbounded
 memory. A failed publish sets `status.state` to `error` with `status.last_error`,
 keeps the instance running, and retries the unsent values with a backoff of up to
-30 seconds. On shutdown, inbound connections stop first and outbound connections get one last
-short attempt to publish pending values.
+30 seconds. On shutdown, inbound connections stop first, then processors, and outbound
+connections get one last short attempt to publish pending values.
 
 `target` belongs to the plugin. The `udp` plugin sends JSON datagrams of at most
 1400 bytes, splitting larger batches, without authentication or delivery
@@ -254,11 +249,87 @@ The engine handles variable selection, read mode, batching, and retries, and run
 at most one publish per instance at a time. Register factories in
 `builtin_plugins()`. Build with `--no-default-features` to omit the `udp` example.
 
+## Processors
+
+Processors compute values from namespace variables and write the results to other
+variables, for example scaling a raw signal or averaging several sensors. Four
+built-in plugins ship, each behind a Cargo feature of the same name, all on by
+default:
+
+- `aggregate`: sum, average, minimum or maximum of a list of numeric variables.
+  Variables without a value are ignored; with none, nothing is written.
+- `linear_scale`: maps `in_min..in_max` onto `out_min..out_max`, optionally clamped.
+- `threshold`: turns a number into a boolean that turns on at `threshold` and off
+  at `threshold - hysteresis`.
+- `pid`: a PID controller (`pv`, `sp` → `out`) with output limits, derivative on
+  the measurement, and anti-windup. It runs periodically only and takes `dt` from
+  the time between runs.
+
+To ship only some of them, build with `--no-default-features` and list the ones to
+keep, for example `--features simulator,udp,pid`. Without any, the processor engine
+and its routes remain, with no plugins to choose from.
+
+Use `POST /api/processors` with:
+
+```json
+{
+  "name": "Tank level %",
+  "plugin_type": "linear_scale",
+  "enabled": true,
+  "config": {
+    "inputs": { "input": "/plant/tank/level_raw" },
+    "outputs": { "output": "/plant/tank/level_pct" },
+    "params": { "in_min": 4, "in_max": 20, "out_min": 0, "out_max": 100, "clamp": true },
+    "trigger": {
+      "on_change": { "enabled": true, "min_interval_ms": 500 },
+      "periodic": { "enabled": false }
+    }
+  }
+}
+```
+
+- `inputs` and `outputs` bind the plugin's ports to exact paths (no `*` or `**`).
+  A port holds one path (`tag`) or a list of paths (`tag_list`).
+- `params` belongs to the plugin.
+- `trigger` enables `on_change`, `periodic`, or both; at least one is required and
+  both intervals are at least 100 ms. On change, value changes of the inputs
+  inside `min_interval_ms` cause one run at the end of the window with the latest
+  values, so the last change is never lost. The periodic timer is independent of
+  changes. An on-change processor also runs once when it starts.
+
+Each run reads the current input values; events only trigger runs. Missing
+variables or values reach the plugin as `None`, and the plugin decides what to do.
+Outputs are written as one batch through the same path as inbound values: missing
+output variables, and their folders, are created with the port's type (`float`,
+`integer` or `boolean`) on the first write, and created again if deleted while the
+processor runs. A failed computation writes nothing; it and write errors (for
+example an output path that is a folder) set `status.state` to `error` with
+`status.last_error`, and the processor keeps running and recovers on a later run.
+
+Saving a processor whose outputs feed its own inputs, directly or through other
+saved processors, is rejected with the cycle, for example
+`Processor cycle: A -> B -> A`. The check runs under the same lock as every save,
+so concurrent saves cannot form a cycle together. Several writers to one variable
+(processors, inbound connections, or the HMI) are allowed; the last write wins.
+
+The endpoints mirror the inbound ones (`/api/processors`, `/api/processors/plugins`,
+`/api/processors/{id}`).
+
+The plugin contract is in `src/processor/mod.rs`: implement `ProcessorPlugin` to
+declare the input and output ports as `tag`/`tag_list` form fields (each output
+accepting exactly one variable type), the `params` form, and the supported
+triggers, and to create a `Processor` whose synchronous `compute` turns a `Context`
+(port values and `dt`) into outputs. `reset` clears internal state; the engine
+calls it after a failed computation. Register factories in `builtin_plugins()`.
+
+`GET /api/namespace/variables?under=/plant&types=float,integer` (admin only) lists the
+paths of the variables below a folder, at any depth, optionally filtered by type.
+
 ## Plugin configuration forms
 
 The UI manages instances under **Integrations** without plugin-specific code.
 Each plugin declares its form next to its configuration struct by overriding
-`descriptor()` on `InboundPlugin` or `OutboundPlugin`, built from the types in
+`descriptor()` on `InboundPlugin`, `OutboundPlugin` or `ProcessorPlugin`, built from the types in
 `src/plugin_form.rs`:
 
 - Field types: `text`, `textarea`, `secret`, `number`, `boolean`, `select`,
@@ -267,13 +338,17 @@ Each plugin declares its form next to its configuration struct by overriding
 - Per field: `required`, `default`, `description`, `placeholder`,
   `visible_when` (shown only while a sibling holds one of the listed values;
   hidden fields are not submitted, so plugins can keep `deny_unknown_fields`),
-  and `folder_as_pattern` (for `tag`/`tag_list`: a folder dragged from the
-  namespace tree is entered as `folder/**`). The engine's `variables` field of
-  every outbound connection uses it; the engine resolves the patterns, so
-  plugins only receive values.
+  `folder_drop` (for `tag`/`tag_list`: what a folder dragged from the namespace
+  tree becomes: `pattern` enters `folder/**`, used by the outbound `variables`
+  field, and `expand` enters the paths of the variables currently below it, used
+  by processor input lists) and `accepts` (for `tag`/`tag_list`: the variable
+  types that can be dropped).
+- A `tag_list` with more than 50 entries is shown as a count; editing it opens a
+  searchable, virtualized list.
 - Without a descriptor the UI edits the configuration as raw JSON.
 - For outbound plugins the form describes `target`; the engine adds `variables`
-  and `mode`.
+  and `mode`. For processors it describes `params`; the engine adds `inputs` and
+  `outputs` from the declared ports, and `trigger`.
 - `secret` values are never returned by the instance endpoints; an update that
   omits them keeps the stored value. Secrets are supported at the top level and
   inside groups, not inside lists.
@@ -281,6 +356,14 @@ Each plugin declares its form next to its configuration struct by overriding
 The form only guides input: the plugin's `create` remains the authoritative
 validation. Add a test that the form defaults produce a valid configuration, as
 the simulator and UDP plugins do.
+
+`create` returns a `ConfigError`. Use `ConfigError::at("host", "...")` to name the
+form field at fault by its dotted path (list items by index, such as
+`variables.2.max`); a plain string is an error about the configuration as a whole.
+The engine prefixes its sections (`target`, `params`), and a rejected save answers
+`400` with `message` and, when known, `field` relative to the request body, such
+as `config.target.host` or `name`. The UI shows that message under the field until
+it changes, and other errors below the form.
 
 `GET /api/plugin-collections` (admin only) lists every kind of plugin instances
 with its label, the base path of its CRUD routes, and the descriptors of its

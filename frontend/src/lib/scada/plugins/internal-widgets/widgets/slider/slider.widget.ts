@@ -1,6 +1,9 @@
 import { PlantAssetKind } from "$lib/features/graph/assets/types";
 import {
+  DECIMAL_PLACES_DEFAULT_CONFIG,
+  DECIMAL_PLACES_FIELD,
   declareInternalCustomElementWidget,
+  formatTagValue,
   getBindingNumericRange,
   getBindingValue,
   renderTemplate,
@@ -24,6 +27,8 @@ export const sliderWidget = declareInternalCustomElementWidget({
         dataTypes: ["VAR_DATA_TYPE_INTEGER", "VAR_DATA_TYPE_FLOAT"],
       },
     ],
+    configSchema: [DECIMAL_PLACES_FIELD],
+    defaultConfig: { ...DECIMAL_PLACES_DEFAULT_CONFIG },
     capabilities: {
       inputWidget: true,
       minWidth: 210,
@@ -41,7 +46,8 @@ export const sliderWidget = declareInternalCustomElementWidget({
       current === null
         ? range.min
         : Math.max(range.min, Math.min(range.max, current));
-    const commandDisplayValue = current === null ? "--" : String(current);
+    const commandDisplayValue =
+      current === null ? "--" : formatTagValue(data, "command", current);
     const rangeStep =
       data.bindings?.command?.[0]?.dataType === "VAR_DATA_TYPE_FLOAT"
         ? "0.01"

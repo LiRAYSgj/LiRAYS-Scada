@@ -1,6 +1,6 @@
 use std::{
     future::Future,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
 };
 
@@ -10,7 +10,7 @@ use serde_json::json;
 use tokio::net::{UdpSocket, lookup_host};
 
 use super::{OutboundBatch, OutboundConnection, OutboundPlugin};
-use crate::plugin_form::{FieldKind, FormField, PluginDescriptor};
+use crate::plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor};
 
 /// Stays below a typical Ethernet MTU so datagrams are not fragmented.
 const MAX_DATAGRAM_BYTES: usize = 1400;
@@ -42,7 +42,8 @@ impl OutboundPlugin for UdpPlugin {
             vec![
                 FormField::new("host", "Host", FieldKind::Text)
                     .required()
-                    .placeholder("127.0.0.1"),
+                    .placeholder("127.0.0.1")
+                    .description("An IPv4 or IPv6 address, or a hostname."),
                 FormField::new("port", "Port", FieldKind::integer(Some(1.0), Some(65535.0)))
                     .required()
                     .default_value(json!(9000)),
@@ -54,11 +55,17 @@ impl OutboundPlugin for UdpPlugin {
         &self,
         _instance_id: &str,
         target: &serde_json::Value,
-    ) -> Result<Box<dyn OutboundConnection>, String> {
+    ) -> Result<Box<dyn OutboundConnection>, ConfigError> {
         let config: UdpConfig =
             serde_json::from_value(target.clone()).map_err(|e| e.to_string())?;
-        if config.host.trim().is_empty() || config.port == 0 {
-            return Err("host must not be blank and port must be positive".into());
+        if !is_valid_host(&config.host) {
+            return Err(ConfigError::at(
+                "host",
+                "Must be an IPv4 or IPv6 address or a hostname",
+            ));
+        }
+        if config.port == 0 {
+            return Err(ConfigError::at("port", "Must be between 1 and 65535"));
         }
         Ok(Box::new(UdpConnection {
             config,
@@ -105,6 +112,28 @@ impl OutboundConnection for UdpConnection {
             Ok(())
         })
     }
+}
+
+/// An IP address, or an RFC 1123 hostname whose last label is not all digits, so
+/// malformed addresses such as `127.0.0.` or `127.0.0` are not taken for names.
+fn is_valid_host(host: &str) -> bool {
+    if host.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    let valid_label = |label: &&str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    host.len() <= 253
+        && labels.iter().all(valid_label)
+        && labels
+            .last()
+            .is_some_and(|last| !last.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Splits a batch into JSON datagrams: `{"ts":<ms>,"values":[{"path":..,"value":..}]}`.
@@ -206,5 +235,37 @@ mod tests {
         ] {
             assert!(UdpPlugin.create("test", &target).is_err(), "{target}");
         }
+    }
+
+    #[test]
+    fn hosts_must_be_addresses_or_hostnames() {
+        for host in [
+            "127.0.0.1",
+            "::1",
+            "fe80::1",
+            "localhost",
+            "plc-01.plant.local",
+            "a1",
+        ] {
+            assert!(is_valid_host(host), "Rejected {host}");
+        }
+        for host in [
+            "",
+            " ",
+            "127.0.0.",
+            "127.0.0",
+            "999.1.1.1",
+            " 127.0.0.1",
+            "plc..local",
+            "-plc",
+            "plc-",
+            "plc_01",
+            "[::1]",
+            "host:9000",
+        ] {
+            assert!(!is_valid_host(host), "Accepted {host:?}");
+        }
+        let config = json!({"host": "127.0.0.", "port": 9000});
+        assert!(UdpPlugin.create("test", &config).is_err());
     }
 }

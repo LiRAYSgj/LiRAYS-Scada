@@ -42,7 +42,7 @@ pub async fn get(
 }
 
 #[utoipa::path(post, operation_id = "create_inbound", path = "/api/inbound", tag = "Inbound", security(("bearerAuth" = [])),
-    request_body(content = InstanceInput, example = json!({"name":"Waveform simulator","plugin_type":"simulator","enabled":true,"config":{"interval_ms":1000,"variables":[{"path":"/plant/line[1:10]/ramp[1:200]","waveform":"ramp","min":0,"max":100,"period_ms":10000,"phase_degrees":0,"decimal_places":2},{"path":"/plant/line[1:10]/sine[1:150]","waveform":"sine","min":0,"max":100,"period_ms":5000,"phase_degrees":0,"decimal_places":2},{"path":"/plant/line[1:10]/square[1:100]","waveform":"square","min":0,"max":100,"period_ms":5000,"phase_degrees":90},{"path":"/plant/line[1:10]/random[1:50]","waveform":"random","min":0,"max":100,"decimal_places":2}]}})),
+    request_body(content = InstanceInput, example = json!({"name":"Waveform simulator","plugin_type":"simulator","enabled":true,"config":{"interval_ms":1000,"variables":[{"path":"/plant/line[1:10]/ramp[1:200]","waveform":"ramp","min":0,"max":100,"period_ms":10000,"phase_degrees":0},{"path":"/plant/line[1:10]/sine[1:150]","waveform":"sine","min":0,"max":100,"period_ms":5000,"phase_degrees":0},{"path":"/plant/line[1:10]/square[1:100]","waveform":"square","min":0,"max":100,"period_ms":5000,"phase_degrees":90},{"path":"/plant/line[1:10]/random[1:50]","waveform":"random","min":0,"max":100}]}})),
     responses((status = 201, description = "Instance created", body = ApiResponse<InstanceInfo>), (status = 400, description = "Invalid configuration", body = ApiResponseEmpty)))]
 pub async fn create(
     State(state): State<Arc<AppState>>,
@@ -238,7 +238,8 @@ mod update_tests {
     use super::*;
     use crate::{
         http::resources::plugin_instances::{InstanceState, PluginKind, ensure_schema},
-        inbound::{InboundBatch, InboundConnection, InboundPlugin},
+        inbound::{InboundConnection, InboundPlugin, ValueBatch},
+        plugin_form::ConfigError,
         rtdata::{metrics::Metrics, variable::VariableManager},
     };
     use sea_orm::Database;
@@ -254,7 +255,11 @@ mod update_tests {
         fn kind(&self) -> &'static str {
             "test-source"
         }
-        fn create(&self, _: &str, config: &Value) -> Result<Box<dyn InboundConnection>, String> {
+        fn create(
+            &self,
+            _: &str,
+            config: &Value,
+        ) -> Result<Box<dyn InboundConnection>, ConfigError> {
             if config["connection"]["host"].as_str().is_none()
                 || !config["connection"]["port"]
                     .as_u64()
@@ -269,7 +274,7 @@ mod update_tests {
     impl InboundConnection for TestSource {
         fn next_batch(
             &mut self,
-        ) -> Pin<Box<dyn Future<Output = Result<InboundBatch, String>> + Send + '_>> {
+        ) -> Pin<Box<dyn Future<Output = Result<ValueBatch, String>> + Send + '_>> {
             Box::pin(std::future::pending())
         }
     }

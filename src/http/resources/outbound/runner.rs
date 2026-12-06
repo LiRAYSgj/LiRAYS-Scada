@@ -10,14 +10,15 @@ use lirays_scada_proto::namespace::v1::{EventBatch, VarIdValue, event::Ev};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::{
-    sync::{mpsc, watch},
+    sync::watch,
     time::{Instant, Interval, MissedTickBehavior},
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::http::resources::plugin_instances::{InstanceState, InstanceStatus};
+use crate::http::resources::plugin_instances::{InstanceState, InstanceStatus, drain_events};
 use crate::{
     outbound::{OutboundBatch, OutboundConnection, OutboundPlugin},
+    plugin_form::ConfigError,
     rtdata::{pattern::PathPattern, variable::VariableManager},
 };
 
@@ -52,31 +53,38 @@ pub(super) fn prepare(
     plugin: &dyn OutboundPlugin,
     instance_id: &str,
     config: &Value,
-) -> Result<Instance, String> {
+) -> Result<Instance, ConfigError> {
     let config: OutboundConfig =
         serde_json::from_value(config.clone()).map_err(|e| e.to_string())?;
     if config.variables.is_empty() {
-        return Err("variables must contain at least one path or pattern".into());
+        return Err(ConfigError::at(
+            "variables",
+            "Add at least one path or pattern",
+        ));
     }
     let patterns = config
         .variables
         .iter()
         .map(|pattern| PathPattern::parse(pattern))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ConfigError::at("variables", error))?;
     let poll_period = match config.mode {
         OutboundMode::Subscription => None,
         OutboundMode::Polling { interval_ms } => {
             let period = Duration::from_millis(interval_ms);
             if period.is_zero() || Instant::now().checked_add(period).is_none() {
-                return Err(
-                    "interval_ms must be a positive, supported duration in milliseconds".into(),
-                );
+                return Err(ConfigError::at(
+                    "mode.interval_ms",
+                    "Must be a positive, supported duration in milliseconds",
+                ));
             }
             Some(period)
         }
     };
     Ok(Instance {
-        connection: plugin.create(instance_id, &config.target)?,
+        connection: plugin
+            .create(instance_id, &config.target)
+            .map_err(|error| error.within("target"))?,
         patterns,
         poll_period,
     })
@@ -154,17 +162,6 @@ impl Selection {
             }
         }
     }
-}
-
-fn drain(
-    events: &mut mpsc::Receiver<Arc<EventBatch>>,
-    first: Arc<EventBatch>,
-) -> Vec<Arc<EventBatch>> {
-    let mut batches = vec![first];
-    while let Ok(batch) = events.try_recv() {
-        batches.push(batch);
-    }
-    batches
 }
 
 fn start_publish(mut connection: Box<dyn OutboundConnection>, batch: OutboundBatch) -> Publish {
@@ -267,7 +264,7 @@ pub(super) async fn run(
                     });
                     return;
                 };
-                let batches = drain(&mut events, batch);
+                let batches = drain_events(&mut events, batch);
                 selection.apply(&variables, &batches).await;
             }
         }
@@ -289,7 +286,7 @@ pub(super) async fn run(
             return;
         };
         if let Ok(batch) = events.try_recv() {
-            let batches = drain(&mut events, batch);
+            let batches = drain_events(&mut events, batch);
             selection.apply(&variables, &batches).await;
         }
         if !selection.pending.is_empty() {

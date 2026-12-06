@@ -1,12 +1,14 @@
 import { PlantAssetKind } from "$lib/features/graph/assets/types";
 import {
+  DECIMAL_PLACES_DEFAULT_CONFIG,
+  DECIMAL_PLACES_FIELD,
   declareInternalCustomElementWidget,
+  formatTagValue,
   getBindingNumericRange,
   getBindingUnit,
   getBindingValue,
   renderTemplate,
   toPercentInRange,
-  toText,
 } from "$lib/scada/plugins/internal-widgets/runtime/widget-runtime";
 import template from "./thermometer.widget.html?raw";
 import styles from "./thermometer.widget.css?raw";
@@ -26,6 +28,8 @@ export const thermometerWidget = declareInternalCustomElementWidget({
         dataTypes: ["VAR_DATA_TYPE_INTEGER", "VAR_DATA_TYPE_FLOAT"],
       },
     ],
+    configSchema: [DECIMAL_PLACES_FIELD],
+    defaultConfig: { ...DECIMAL_PLACES_DEFAULT_CONFIG },
     capabilities: {
       minWidth: 210,
       minHeight: 280,
@@ -43,7 +47,11 @@ export const thermometerWidget = declareInternalCustomElementWidget({
     const effectiveTemperature = hasValue ? temperature : range.min;
     const fillPercent = toPercentInRange(effectiveTemperature, range);
     const displayPercent = fillPercent;
-    const valueLabel = toText(effectiveTemperature);
+    const valueLabel = formatTagValue(
+      data,
+      "temperature",
+      effectiveTemperature,
+    );
     const unit = getBindingUnit(data, "temperature") || "°C";
 
     return {

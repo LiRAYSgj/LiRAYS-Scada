@@ -4,7 +4,9 @@ import {
   createFormValues,
   formValuesToConfig,
   isFieldVisible,
+  isVisibleFieldPath,
   validateFormValues,
+  valueAtPath,
 } from "./form-schema";
 import type { FormField } from "./types";
 
@@ -101,6 +103,74 @@ const outboundFields: FormField[] = [
   },
 ];
 
+const triggerGroup = (
+  key: string,
+  enabled: boolean,
+  interval: string,
+): FormField => ({
+  key,
+  label: key,
+  type: "group",
+  fields: [
+    { key: "enabled", label: "Enabled", type: "boolean", default: enabled },
+    {
+      key: interval,
+      label: "Interval",
+      type: "number",
+      integer: true,
+      min: 100,
+      required: true,
+      default: 500,
+      visible_when: { field: "enabled", one_of: [true] },
+    },
+  ],
+});
+
+const processorFields: FormField[] = [
+  {
+    key: "inputs",
+    label: "Inputs",
+    type: "group",
+    required: true,
+    fields: [
+      {
+        key: "values",
+        label: "Values",
+        type: "tag_list",
+        required: true,
+        folder_drop: "expand",
+        accepts: ["float", "integer"],
+      },
+    ],
+  },
+  {
+    key: "outputs",
+    label: "Outputs",
+    type: "group",
+    required: true,
+    fields: [
+      {
+        key: "result",
+        label: "Result",
+        type: "tag",
+        required: true,
+        accepts: ["float"],
+      },
+    ],
+  },
+  { key: "params", label: "Params", type: "group", required: true, fields: [] },
+  {
+    key: "trigger",
+    label: "Trigger",
+    type: "group",
+    required: true,
+    fields: [
+      triggerGroup("on_change", true, "min_interval_ms"),
+      triggerGroup("periodic", false, "interval_ms"),
+    ],
+  },
+];
+
 describe("plugin form schema", () => {
   it("creates defaults and overlays stored values", () => {
     expect(createFormValues(simulatorFields)).toEqual({
@@ -162,6 +232,67 @@ describe("plugin form schema", () => {
     expect(errors["variables.0.decimal_places"]).toBe("Must be at most 15");
   });
 
+  it("rejects relative paths and empty segments in tag fields", () => {
+    const simulator = createFormValues(simulatorFields, {
+      variables: [{ path: " /plant/a ", waveform: "random" }],
+    });
+    expect(validateFormValues(simulatorFields, simulator)).toEqual({});
+    for (const path of ["plant/a", "/plant//a", "/plant/", "/"]) {
+      (simulator.variables as Record<string, unknown>[])[0].path = path;
+      expect(
+        validateFormValues(simulatorFields, simulator)["variables.0.path"],
+      ).toMatch(/^Must be an absolute path/);
+    }
+
+    const outbound = createFormValues(outboundFields, {
+      variables: ["/plant/**", " "],
+      target: { host: "h", password: "p" },
+    });
+    expect(
+      validateFormValues(outboundFields, outbound, { keepEmptySecrets: true }),
+    ).toEqual({});
+    outbound.variables = ["/plant/**", "plant/*"];
+    expect(
+      validateFormValues(outboundFields, outbound, { keepEmptySecrets: true })
+        .variables,
+    ).toBe("Must be an absolute path such as /plant/temperature: plant/*");
+  });
+
+  it("resolves server error paths to visible fields and their values", () => {
+    const values = createFormValues(simulatorFields, {
+      variables: [
+        { path: "/a", waveform: "random" },
+        { path: "/b", waveform: "sine", period_ms: 500 },
+      ],
+    });
+    expect(isVisibleFieldPath(simulatorFields, values, "interval_ms")).toBe(
+      true,
+    );
+    expect(
+      isVisibleFieldPath(simulatorFields, values, "variables.1.period_ms"),
+    ).toBe(true);
+    expect(valueAtPath(values, "variables.1.period_ms")).toBe(500);
+    // Hidden by the random waveform, missing, or not a field path at all.
+    for (const path of [
+      "variables.0.period_ms",
+      "variables.5.path",
+      "variables.x.path",
+      "variables.0",
+      "unknown",
+    ]) {
+      expect(isVisibleFieldPath(simulatorFields, values, path)).toBe(false);
+    }
+    expect(valueAtPath(values, "variables.5.path")).toBeUndefined();
+
+    const outbound = createFormValues(outboundFields, {
+      target: { host: "h" },
+    });
+    expect(isVisibleFieldPath(outboundFields, outbound, "target.host")).toBe(
+      true,
+    );
+    expect(valueAtPath(outbound, "target.host")).toBe("h");
+  });
+
   it("only lets empty secrets through when editing", () => {
     const values = createFormValues(outboundFields, {
       variables: ["/a"],
@@ -209,6 +340,28 @@ describe("plugin form schema", () => {
     values.target = "[1]";
     expect(validateFormValues(fields, values)).toEqual({
       target: "Must be a JSON object",
+    });
+  });
+
+  it("shows trigger intervals only while enabled and enforces their minimum", () => {
+    const values = createFormValues(processorFields);
+    (values.inputs as Record<string, unknown>).values = ["/a", "/b"];
+    (values.outputs as Record<string, unknown>).result = "/avg";
+    expect(formValuesToConfig(processorFields, values)).toEqual({
+      inputs: { values: ["/a", "/b"] },
+      outputs: { result: "/avg" },
+      params: {},
+      trigger: {
+        on_change: { enabled: true, min_interval_ms: 500 },
+        periodic: { enabled: false },
+      },
+    });
+
+    const trigger = values.trigger as Record<string, Record<string, unknown>>;
+    trigger.on_change.min_interval_ms = 50;
+    trigger.periodic.interval_ms = 20;
+    expect(validateFormValues(processorFields, values)).toEqual({
+      "trigger.on_change.min_interval_ms": "Must be at least 100",
     });
   });
 });

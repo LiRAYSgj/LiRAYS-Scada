@@ -13,6 +13,11 @@ export type FormFieldType =
   | "group"
   | "list";
 
+export type VariableType = "float" | "integer" | "boolean" | "text";
+
+/** What a folder dropped from the tree becomes: `folder/**`, or the variables below it. */
+export type FolderDrop = "pattern" | "expand";
+
 export interface FormFieldOption {
   value: string;
   label: string;
@@ -40,8 +45,10 @@ export interface FormField {
   options?: FormFieldOption[];
   fields?: FormField[];
   min_items?: number;
-  /** `tag`/`tag_list`: a dropped tree folder is entered as `folder/**`. */
-  folder_as_pattern?: boolean;
+  /** `tag`/`tag_list`: without it, a dropped tree folder is entered as its own path. */
+  folder_drop?: FolderDrop;
+  /** `tag`/`tag_list`: accepted variable types; absent accepts any. */
+  accepts?: VariableType[];
 }
 
 export interface PluginDescriptor {

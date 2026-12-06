@@ -236,6 +236,9 @@
     return option?.label ?? value;
   }
 
+  /** Number fields whose typed text is out of range, keyed by node and field. */
+  let invalidNumberFields = $state<Record<string, boolean>>({});
+
   function updateConfigField(key: string, value: unknown): void {
     if (!selectedNodeData) {
       return;
@@ -1133,15 +1136,30 @@
                     step={field.step ?? "any"}
                     value={String(getConfigValue(field) ?? "")}
                     placeholder={field.placeholder ?? ""}
+                    aria-invalid={invalidNumberFields[`${selectedNodeId}:${field.key}`] ?? false}
                     oninput={(event) => {
-                      const raw = (event.currentTarget as HTMLInputElement).value;
+                      const input = event.currentTarget as HTMLInputElement;
+                      const invalidKey = `${selectedNodeId}:${field.key}`;
+                      const raw = input.value;
                       if (raw.trim().length === 0) {
+                        invalidNumberFields[invalidKey] = false;
                         updateConfigField(field.key, undefined);
                         return;
                       }
                       const parsed = Number(raw);
-                      if (Number.isFinite(parsed)) {
+                      const valid = input.validity.valid && Number.isFinite(parsed);
+                      invalidNumberFields[invalidKey] = !valid;
+                      if (valid) {
                         updateConfigField(field.key, parsed);
+                      }
+                    }}
+                    onchange={(event) => {
+                      const invalidKey = `${selectedNodeId}:${field.key}`;
+                      if (invalidNumberFields[invalidKey]) {
+                        (event.currentTarget as HTMLInputElement).value = String(
+                          getConfigValue(field) ?? "",
+                        );
+                        invalidNumberFields[invalidKey] = false;
                       }
                     }}
                   />

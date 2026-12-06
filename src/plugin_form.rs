@@ -4,9 +4,58 @@
 //! A form only describes the configuration; the plugin's `create` remains the
 //! authoritative validation.
 
-use serde::Serialize;
+use lirays_scada_proto::namespace::v1::VarDataType;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
+
+/// A rejected configuration. `field` is the dotted path of the form field at fault,
+/// such as `target.host` or `variables.2.max`, so clients can show the message next
+/// to it; errors without a field concern the configuration as a whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfigError {
+    pub field: Option<String>,
+    pub message: String,
+}
+
+impl ConfigError {
+    pub fn at(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            field: Some(field.into()),
+            message: message.into(),
+        }
+    }
+
+    /// Nests the field under `prefix`, for a section validated on its own.
+    pub fn within(mut self, prefix: &str) -> Self {
+        self.field = self.field.map(|field| format!("{prefix}.{field}"));
+        self
+    }
+}
+
+impl From<String> for ConfigError {
+    fn from(message: String) -> Self {
+        Self {
+            field: None,
+            message,
+        }
+    }
+}
+
+impl From<&str> for ConfigError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.field {
+            Some(field) => write!(f, "{field}: {}", self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
 
 #[derive(Clone, Serialize, ToSchema)]
 pub struct PluginDescriptor {
@@ -63,10 +112,43 @@ pub struct FormField {
     /// Hidden fields are omitted from the submitted configuration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visible_when: Option<VisibleWhen>,
-    /// For `tag` and `tag_list`: a folder dropped from the namespace tree becomes the
-    /// pattern `folder/**`, selecting every variable below it, including future ones.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub folder_as_pattern: bool,
+    /// For `tag` and `tag_list`: what a folder dropped from the namespace tree becomes.
+    /// Without it, the folder path itself is entered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_drop: Option<FolderDrop>,
+    /// For `tag` and `tag_list`: variable types the field accepts; empty accepts any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accepts: Vec<VariableType>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderDrop {
+    /// The pattern `folder/**`, selecting every variable below it, including future ones.
+    Pattern,
+    /// The paths of the variables currently below the folder.
+    Expand,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VariableType {
+    Float,
+    Integer,
+    Boolean,
+    Text,
+}
+
+impl VariableType {
+    pub fn of(data_type: VarDataType) -> Option<Self> {
+        match data_type {
+            VarDataType::Float => Some(Self::Float),
+            VarDataType::Integer => Some(Self::Integer),
+            VarDataType::Boolean => Some(Self::Boolean),
+            VarDataType::Text => Some(Self::Text),
+            VarDataType::Unspecified => None,
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -132,7 +214,8 @@ impl FormField {
             default: None,
             placeholder: None,
             visible_when: None,
-            folder_as_pattern: false,
+            folder_drop: None,
+            accepts: Vec::new(),
         }
     }
 
@@ -156,8 +239,13 @@ impl FormField {
         self
     }
 
-    pub fn folder_as_pattern(mut self) -> Self {
-        self.folder_as_pattern = true;
+    pub fn folder_drop(mut self, folder_drop: FolderDrop) -> Self {
+        self.folder_drop = Some(folder_drop);
+        self
+    }
+
+    pub fn accepts(mut self, types: &[VariableType]) -> Self {
+        self.accepts = types.to_vec();
         self
     }
 
@@ -266,6 +354,16 @@ mod tests {
                 "key": "port", "label": "Port", "type": "number", "integer": true,
                 "min": 1.0, "max": 65535.0, "step": 1.0, "required": true,
                 "visible_when": {"field": "mode", "one_of": ["polling"]}
+            })
+        );
+        let tags = FormField::new("values", "Values", FieldKind::TagList)
+            .folder_drop(FolderDrop::Expand)
+            .accepts(&[VariableType::Float, VariableType::Integer]);
+        assert_eq!(
+            serde_json::to_value(tags).unwrap(),
+            json!({
+                "key": "values", "label": "Values", "type": "tag_list",
+                "folder_drop": "expand", "accepts": ["float", "integer"]
             })
         );
     }

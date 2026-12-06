@@ -12,9 +12,13 @@ name = "lirays"
 path = "src/bin/liraysctl.rs"
 
 [features]
-default = ["simulator", "udp"]
+default = ["simulator", "udp", "aggregate", "linear_scale", "pid", "threshold"]
 simulator = []
 udp = []
+aggregate = []
+linear_scale = []
+pid = []
+threshold = []
 
 [dependencies]
 futures-util = "0.3.32"
