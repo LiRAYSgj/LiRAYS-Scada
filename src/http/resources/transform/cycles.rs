@@ -1,11 +1,11 @@
-//! Rejects processors whose outputs feed back into their own inputs, directly or
-//! through other processors: with change triggers such a loop never settles.
+//! Rejects transforms whose outputs feed back into their own inputs, directly or
+//! through other transforms: with change triggers such a loop never settles.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
-/// Paths bound in one section (`inputs` or `outputs`) of a processor configuration.
+/// Paths bound in one section (`inputs` or `outputs`) of a transform configuration.
 fn bound_paths<'a>(config: &'a Value, section: &str) -> impl Iterator<Item = &'a str> {
     config
         .get(section)
@@ -18,8 +18,8 @@ fn bound_paths<'a>(config: &'a Value, section: &str) -> impl Iterator<Item = &'a
         })
 }
 
-/// Fails when the candidate closes a cycle with the saved processors (`others` holds no
-/// cycle, since every save is checked). The error names the processors along the cycle.
+/// Fails when the candidate closes a cycle with the saved transforms (`others` holds no
+/// cycle, since every save is checked). The error names the transforms along the cycle.
 pub(super) fn check(name: &str, config: &Value, others: &[(String, Value)]) -> Result<(), String> {
     let nodes: Vec<(&str, &Value)> = std::iter::once((name, config))
         .chain(others.iter().map(|(name, config)| (name.as_str(), config)))
@@ -48,7 +48,7 @@ pub(super) fn check(name: &str, config: &Value, others: &[(String, Value)]) -> R
                     chain.push(nodes[0].0);
                     chain.reverse();
                     chain.push(nodes[0].0);
-                    return Err(format!("Processor cycle: {}", chain.join(" -> ")));
+                    return Err(format!("Transform cycle: {}", chain.join(" -> ")));
                 }
                 if !visited[reader] {
                     visited[reader] = true;
@@ -66,7 +66,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn processor(inputs: &[&str], output: &str) -> Value {
+    fn transform(inputs: &[&str], output: &str) -> Value {
         json!({"inputs": {"values": inputs}, "outputs": {"result": output}})
     }
 
@@ -75,48 +75,48 @@ mod tests {
     }
 
     #[test]
-    fn independent_and_chained_processors_are_accepted() {
+    fn independent_and_chained_transforms_are_accepted() {
         let others = [
-            other("B", processor(&["/a"], "/b")),
-            other("C", processor(&["/b"], "/c")),
+            other("B", transform(&["/a"], "/b")),
+            other("C", transform(&["/b"], "/c")),
         ];
-        assert!(check("D", &processor(&["/c", "/b"], "/d"), &others).is_ok());
+        assert!(check("D", &transform(&["/c", "/b"], "/d"), &others).is_ok());
         assert!(check("E", &json!({"inputs": {}, "outputs": {}}), &others).is_ok());
     }
 
     #[test]
     fn self_loops_are_rejected() {
         assert_eq!(
-            check("A", &processor(&["/x", "/a"], "/a"), &[]),
-            Err("Processor cycle: A -> A".into())
+            check("A", &transform(&["/x", "/a"], "/a"), &[]),
+            Err("Transform cycle: A -> A".into())
         );
     }
 
     #[test]
     fn direct_and_longer_cycles_are_named_in_order() {
-        let others = [other("B", processor(&["/a"], "/b"))];
+        let others = [other("B", transform(&["/a"], "/b"))];
         assert_eq!(
-            check("A", &processor(&["/b"], "/a"), &others),
-            Err("Processor cycle: A -> B -> A".into())
+            check("A", &transform(&["/b"], "/a"), &others),
+            Err("Transform cycle: A -> B -> A".into())
         );
         let others = [
-            other("B", processor(&["/a"], "/b")),
-            other("C", processor(&["/b"], "/c")),
-            other("Unrelated", processor(&["/c"], "/u")),
+            other("B", transform(&["/a"], "/b")),
+            other("C", transform(&["/b"], "/c")),
+            other("Unrelated", transform(&["/c"], "/u")),
         ];
         assert_eq!(
-            check("A", &processor(&["/c"], "/a"), &others),
-            Err("Processor cycle: A -> B -> C -> A".into())
+            check("A", &transform(&["/c"], "/a"), &others),
+            Err("Transform cycle: A -> B -> C -> A".into())
         );
     }
 
     #[test]
     fn single_tag_ports_take_part_in_cycles() {
         let pid = json!({"inputs": {"pv": "/level", "sp": "/sp"}, "outputs": {"out": "/valve"}});
-        let others = [other("Model", processor(&["/valve"], "/level"))];
+        let others = [other("Model", transform(&["/valve"], "/level"))];
         assert_eq!(
             check("PID", &pid, &others),
-            Err("Processor cycle: PID -> Model -> PID".into())
+            Err("Transform cycle: PID -> Model -> PID".into())
         );
     }
 }

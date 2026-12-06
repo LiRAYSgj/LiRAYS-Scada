@@ -13,8 +13,8 @@ use super::plugin_instances::{InstanceStatus, PluginKind};
 use crate::{
     http::{AppState, resources::auth::middleware::admin_only},
     plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor},
-    processor::ProcessorPlugin,
     rtdata::variable::VariableManager,
+    transform::TransformPlugin,
 };
 
 /// Lower bound of both trigger intervals, protecting the server from runaway calculations.
@@ -22,20 +22,22 @@ pub const MIN_INTERVAL_MS: u64 = 100;
 const DEFAULT_MIN_INTERVAL_MS: u64 = 500;
 const DEFAULT_INTERVAL_MS: u64 = 1000;
 
-pub struct Processors;
+pub struct Transforms;
 
-impl PluginKind for Processors {
-    type Plugin = dyn ProcessorPlugin;
+impl PluginKind for Transforms {
+    type Plugin = dyn TransformPlugin;
     type Prepared = runner::Instance;
 
-    const TABLE: &'static str = "processors";
-    const LABEL: &'static str = "Processors";
+    const TABLE: &'static str = "transforms";
+    const LABEL: &'static str = "Transforms";
+    const DESCRIPTION: &'static str =
+        "Manage transforms that compute variables from other variables.";
 
     fn plugin_type(plugin: &Self::Plugin) -> &'static str {
         plugin.kind()
     }
 
-    /// Wraps the plugin's ports and `params` form with the triggers every processor shares.
+    /// Wraps the plugin's ports and `params` form with the triggers every transform shares.
     fn descriptor(plugin: &Self::Plugin) -> PluginDescriptor {
         let params = plugin.descriptor();
         let params_field = match params.fields {
@@ -158,10 +160,10 @@ fn trigger_group(
 pub fn mount(router: Router<Arc<AppState>>, state: Arc<AppState>) -> Router<Arc<AppState>> {
     router.merge(
         Router::new()
-            .route("/api/processors", get(service::list).post(service::create))
-            .route("/api/processors/plugins", get(service::plugins))
+            .route("/api/transforms", get(service::list).post(service::create))
+            .route("/api/transforms/plugins", get(service::plugins))
             .route(
-                "/api/processors/{id}",
+                "/api/transforms/{id}",
                 get(service::get)
                     .put(service::update)
                     .delete(service::delete),

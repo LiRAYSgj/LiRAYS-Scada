@@ -1,4 +1,4 @@
-//! Compile-time processor plugins: calculations that read namespace variables and
+//! Compile-time transform plugins: calculations that read namespace variables and
 //! write their results back to other variables.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -70,7 +70,7 @@ pub type Outputs = Vec<(&'static str, PortValue)>;
 
 /// One configured calculation. `compute` runs synchronously on the async runtime, so it
 /// must be quick and never block.
-pub trait Processor: Send {
+pub trait Transform: Send {
     /// An error writes nothing, reports it in the instance status, and calls `reset`.
     fn compute(&mut self, context: &Context) -> Result<Outputs, String>;
 
@@ -78,7 +78,7 @@ pub trait Processor: Send {
     fn reset(&mut self) {}
 }
 
-/// The triggers a processor supports.
+/// The triggers a transform supports.
 #[derive(Clone, Copy)]
 pub struct Triggers {
     pub on_change: bool,
@@ -88,7 +88,7 @@ pub struct Triggers {
 /// Compiled-in factory. Ports are `tag` or `tag_list` form fields with exact paths;
 /// each output port accepts exactly one variable type, which missing output variables
 /// are created with. Variable binding and triggers belong to the engine.
-pub trait ProcessorPlugin: Send + Sync {
+pub trait TransformPlugin: Send + Sync {
     fn kind(&self) -> &'static str;
     fn inputs(&self) -> Vec<FormField>;
     fn outputs(&self) -> Vec<FormField>;
@@ -106,10 +106,10 @@ pub trait ProcessorPlugin: Send + Sync {
     }
 
     /// Validates `params` without starting background work.
-    fn create(&self, instance_id: &str, params: &Value) -> Result<Box<dyn Processor>, ConfigError>;
+    fn create(&self, instance_id: &str, params: &Value) -> Result<Box<dyn Transform>, ConfigError>;
 }
 
-pub fn builtin_plugins() -> Vec<Arc<dyn ProcessorPlugin>> {
+pub fn builtin_plugins() -> Vec<Arc<dyn TransformPlugin>> {
     vec![
         #[cfg(feature = "aggregate")]
         Arc::new(aggregate::AggregatePlugin),

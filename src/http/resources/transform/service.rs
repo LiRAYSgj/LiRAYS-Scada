@@ -7,7 +7,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use super::Processors;
+use super::Transforms;
 use crate::http::{
     ApiResponse, ApiResponseEmpty, AppState,
     resources::plugin_instances::{
@@ -15,35 +15,35 @@ use crate::http::{
     },
 };
 
-pub type ProcessorManager = PluginManager<Processors>;
+pub type TransformManager = PluginManager<Transforms>;
 
-#[utoipa::path(get, operation_id = "list_processor_plugins", path = "/api/processors/plugins", tag = "Processors", security(("bearerAuth" = [])),
+#[utoipa::path(get, operation_id = "list_transform_plugins", path = "/api/transforms/plugins", tag = "Transforms", security(("bearerAuth" = [])),
     responses((status = 200, description = "Compiled-in plugin types", body = [String])))]
 pub async fn plugins(State(state): State<Arc<AppState>>) -> Json<Vec<String>> {
-    Json(state.processors.plugin_types())
+    Json(state.transforms.plugin_types())
 }
 
-#[utoipa::path(get, operation_id = "list_processors", path = "/api/processors", tag = "Processors", security(("bearerAuth" = [])),
-    responses((status = 200, description = "Processors and runtime status", body = ApiResponse<Vec<InstanceInfo>>)))]
+#[utoipa::path(get, operation_id = "list_transforms", path = "/api/transforms", tag = "Transforms", security(("bearerAuth" = [])),
+    responses((status = 200, description = "Transforms and runtime status", body = ApiResponse<Vec<InstanceInfo>>)))]
 pub async fn list(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<Vec<InstanceInfo>>>, InstanceError> {
-    Ok(Json(ApiResponse::success(state.processors.list().await?)))
+    Ok(Json(ApiResponse::success(state.transforms.list().await?)))
 }
 
-#[utoipa::path(get, operation_id = "get_processor", path = "/api/processors/{id}", tag = "Processors", security(("bearerAuth" = [])),
+#[utoipa::path(get, operation_id = "get_transform", path = "/api/transforms/{id}", tag = "Transforms", security(("bearerAuth" = [])),
     params(("id" = String, Path, description = "Instance ID")),
-    responses((status = 200, description = "Processor", body = ApiResponse<InstanceInfo>), (status = 404, description = "Not found", body = ApiResponseEmpty)))]
+    responses((status = 200, description = "Transform", body = ApiResponse<InstanceInfo>), (status = 404, description = "Not found", body = ApiResponseEmpty)))]
 pub async fn get(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<InstanceInfo>>, InstanceError> {
-    Ok(Json(ApiResponse::success(state.processors.get(&id).await?)))
+    Ok(Json(ApiResponse::success(state.transforms.get(&id).await?)))
 }
 
-#[utoipa::path(post, operation_id = "create_processor", path = "/api/processors", tag = "Processors", security(("bearerAuth" = [])),
+#[utoipa::path(post, operation_id = "create_transform", path = "/api/transforms", tag = "Transforms", security(("bearerAuth" = [])),
     request_body(content = InstanceInput, example = json!({"name":"Tank level %","plugin_type":"linear_scale","enabled":true,"config":{"inputs":{"input":"/plant/tank/level_raw"},"outputs":{"output":"/plant/tank/level_pct"},"params":{"in_min":4,"in_max":20,"out_min":0,"out_max":100,"clamp":true},"trigger":{"on_change":{"enabled":true,"min_interval_ms":500},"periodic":{"enabled":false}}}})),
-    responses((status = 201, description = "Instance created", body = ApiResponse<InstanceInfo>), (status = 400, description = "Invalid configuration, wildcard port paths or a processor cycle", body = ApiResponseEmpty)))]
+    responses((status = 201, description = "Instance created", body = ApiResponse<InstanceInfo>), (status = 400, description = "Invalid configuration, wildcard port paths or a transform cycle", body = ApiResponseEmpty)))]
 pub async fn create(
     State(state): State<Arc<AppState>>,
     Json(input): Json<InstanceInput>,
@@ -51,12 +51,12 @@ pub async fn create(
     Ok((
         StatusCode::CREATED,
         Json(ApiResponse::success(
-            state.processors.save(None, input).await?,
+            state.transforms.save(None, input).await?,
         )),
     ))
 }
 
-#[utoipa::path(put, operation_id = "update_processor", path = "/api/processors/{id}", tag = "Processors", security(("bearerAuth" = [])),
+#[utoipa::path(put, operation_id = "update_transform", path = "/api/transforms/{id}", tag = "Transforms", security(("bearerAuth" = [])),
     params(("id" = String, Path, description = "Instance ID")), request_body(content = InstanceUpdate, example = json!({"config":{"trigger":{"periodic":{"enabled":true,"interval_ms":1000}}}})),
     responses((status = 200, description = "Fields merged; omitted fields remain unchanged; arrays replace existing arrays", body = ApiResponse<InstanceInfo>), (status = 400, description = "Invalid configuration", body = ApiResponseEmpty), (status = 404, description = "Not found", body = ApiResponseEmpty)))]
 pub async fn update(
@@ -65,18 +65,18 @@ pub async fn update(
     Json(input): Json<InstanceUpdate>,
 ) -> Result<Json<ApiResponse<InstanceInfo>>, InstanceError> {
     Ok(Json(ApiResponse::success(
-        state.processors.save(Some(&id), input).await?,
+        state.transforms.save(Some(&id), input).await?,
     )))
 }
 
-#[utoipa::path(delete, operation_id = "delete_processor", path = "/api/processors/{id}", tag = "Processors", security(("bearerAuth" = [])),
+#[utoipa::path(delete, operation_id = "delete_transform", path = "/api/transforms/{id}", tag = "Transforms", security(("bearerAuth" = [])),
     params(("id" = String, Path, description = "Instance ID")),
     responses((status = 200, description = "Instance deleted; output variables are retained", body = ApiResponseEmpty), (status = 404, description = "Not found", body = ApiResponseEmpty)))]
 pub async fn delete(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponseEmpty>, InstanceError> {
-    state.processors.delete(&id).await?;
+    state.transforms.delete(&id).await?;
     Ok(Json(ApiResponseEmpty::success()))
 }
 
@@ -86,11 +86,11 @@ mod tests {
     use crate::{
         http::resources::plugin_instances::{InstanceState, PluginKind, ensure_schema},
         plugin_form::{ConfigError, FieldKind, FormField, VariableType},
-        processor::{Context, Outputs, PortValue, Processor, ProcessorPlugin, Typed, number},
         rtdata::{
             metrics::Metrics,
             variable::{ValueBatch, VariableManager},
         },
+        transform::{Context, Outputs, PortValue, Transform, TransformPlugin, Typed, number},
     };
     use lirays_scada_proto::namespace::v1::{Value as ProtoValue, VarDataType, VarIdValue};
     use sea_orm::Database;
@@ -108,7 +108,7 @@ mod tests {
         seen: mpsc::UnboundedSender<Option<f64>>,
     }
 
-    impl ProcessorPlugin for ProbePlugin {
+    impl TransformPlugin for ProbePlugin {
         fn kind(&self) -> &'static str {
             "probe"
         }
@@ -121,7 +121,7 @@ mod tests {
         fn outputs(&self) -> Vec<FormField> {
             vec![FormField::new("sum", "Sum", FieldKind::Tag).accepts(&[VariableType::Float])]
         }
-        fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Processor>, ConfigError> {
+        fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Transform>, ConfigError> {
             if !params.is_object() {
                 return Err("params must be an object".into());
             }
@@ -131,7 +131,7 @@ mod tests {
         }
     }
 
-    impl Processor for Probe {
+    impl Transform for Probe {
         fn compute(&mut self, context: &Context) -> Result<Outputs, String> {
             let a = context.number("a");
             let _ = self.seen.send(a);
@@ -151,15 +151,15 @@ mod tests {
     }
 
     struct Setup {
-        manager: ProcessorManager,
+        manager: TransformManager,
         variables: Arc<VariableManager>,
         seen: mpsc::UnboundedReceiver<Option<f64>>,
     }
 
     async fn setup() -> Setup {
-        let dir = std::env::temp_dir().join(format!("processor-test-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("transform-test-{}", Uuid::new_v4()));
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        ensure_schema(&db, Processors::TABLE).await.unwrap();
+        ensure_schema(&db, Transforms::TABLE).await.unwrap();
         let variables = Arc::new(
             VariableManager::new(
                 dir.to_str().unwrap(),
@@ -168,7 +168,7 @@ mod tests {
             .unwrap(),
         );
         let (sender, seen) = mpsc::unbounded_channel();
-        let manager = ProcessorManager::new(
+        let manager = TransformManager::new(
             db,
             variables.clone(),
             vec![Arc::new(ProbePlugin { seen: sender })],
@@ -425,7 +425,7 @@ mod tests {
             .await
             .err();
         assert!(
-            matches!(&error, Some(InstanceError::Validation(message)) if message.message == "Processor cycle: C -> A -> B -> C"),
+            matches!(&error, Some(InstanceError::Validation(message)) if message.message == "Transform cycle: C -> A -> B -> C"),
             "{error:?}"
         );
 
@@ -433,7 +433,7 @@ mod tests {
             serde_json::from_value(json!({"config": {"inputs": {"a": "/z"}}})).unwrap();
         let error = manager.save(Some(&a.id), edit).await.err();
         assert!(
-            matches!(&error, Some(InstanceError::Validation(message)) if message.message == "Processor cycle: A -> B -> A"),
+            matches!(&error, Some(InstanceError::Validation(message)) if message.message == "Transform cycle: A -> B -> A"),
             "{error:?}"
         );
         let self_loop: InstanceUpdate =
@@ -459,8 +459,8 @@ mod tests {
     #[test]
     fn builtin_forms_prepare_with_their_defaults() {
         use crate::plugin_form::default_config;
-        for plugin in crate::processor::builtin_plugins() {
-            let fields = Processors::descriptor(&*plugin).fields.unwrap();
+        for plugin in crate::transform::builtin_plugins() {
+            let fields = Transforms::descriptor(&*plugin).fields.unwrap();
             let mut config = default_config(&fields);
             let ports = |fields: Vec<FormField>, prefix: &str| -> Value {
                 fields
@@ -490,20 +490,20 @@ mod tests {
     }
 
     fn runner_prepare(
-        plugin: &(dyn ProcessorPlugin + 'static),
+        plugin: &(dyn TransformPlugin + 'static),
         config: &Value,
     ) -> Result<(), ConfigError> {
-        Processors::prepare(plugin, "test", config).map(|_| ())
+        Transforms::prepare(plugin, "test", config).map(|_| ())
     }
 
     #[cfg(feature = "pid")]
     #[test]
     fn on_change_is_rejected_for_periodic_only_plugins() {
-        let pid = crate::processor::builtin_plugins()
+        let pid = crate::transform::builtin_plugins()
             .into_iter()
             .find(|plugin| plugin.kind() == "pid")
             .unwrap();
-        let fields = Processors::descriptor(&*pid).fields.unwrap();
+        let fields = Transforms::descriptor(&*pid).fields.unwrap();
         let trigger = fields.iter().find(|field| field.key == "trigger").unwrap();
         assert!(
             matches!(&trigger.kind, FieldKind::Group { fields } if fields.len() == 1 && fields[0].key == "periodic")

@@ -49,6 +49,7 @@ impl OutboundPlugin for UdpPlugin {
                     .default_value(json!(9000)),
             ],
         )
+        .with_summary("{target.host}:{target.port}")
     }
 
     fn create(

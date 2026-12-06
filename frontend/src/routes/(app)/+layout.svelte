@@ -25,6 +25,7 @@
   import GraphInspector from "$lib/features/workspace/components/GraphInspector.svelte";
   import PageToolbar from "$lib/features/workspace/components/PageToolbar.svelte";
   import PluginInstancesPanel from "$lib/features/plugin-instances/components/PluginInstancesPanel.svelte";
+  import { listPluginCollections } from "$lib/features/plugin-instances/api/plugin-instances-api";
   import {
     TREE_PATH_DRAG_MIME,
     TREE_PATH_KIND_DRAG_MIME,
@@ -210,6 +211,8 @@
     isIntegrationsRoute ? "integrations" : routeViewId ? "view-editor" : "views-list",
   );
   let previousRightPaneMode = $state<"views-list" | "view-editor" | "integrations" | null>(null);
+  const routeCollectionId = $derived($page.params.collection ?? null);
+  let integrationSections = $state<{ id: string; label: string }[]>([]);
   let canvasMode = $state<CanvasMode>("edit");
   let views = $state<ScadaView[]>([]);
   let viewsTotal = $state(0);
@@ -2368,6 +2371,11 @@
 
   onMount(() => {
     realtimeProvider.start();
+    listPluginCollections()
+      .then((collections) => {
+        integrationSections = collections.map(({ id, label }) => ({ id, label }));
+      })
+      .catch(() => undefined);
     // Closing or reloading the tab with unsaved view changes asks the browser to confirm.
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!hasUnsavedViewChanges) return;
@@ -2575,7 +2583,8 @@
     authEnabled={data.authEnabled ?? true}
     onSelectWorkspaceMode={(mode) => void navigateWorkspaceMode(mode)}
     onToggleTheme={toggleTheme}
-    activeSection={rightPaneMode === "integrations" ? "integrations" : "views"}
+    activeSection={rightPaneMode === "integrations" ? (routeCollectionId ?? "integrations") : "views"}
+    {integrationSections}
     {username}
   />
 
@@ -2664,7 +2673,7 @@
       ondrop={handleRightPanelDrop}
     >
       {#if rightPaneMode === "integrations"}
-        <PluginInstancesPanel />
+        <PluginInstancesPanel collectionId={routeCollectionId} />
       {:else if rightPaneMode === "views-list"}
         <ViewsListPanel
           {views}

@@ -24,6 +24,8 @@ impl PluginKind for OutboundConnections {
 
     const TABLE: &'static str = "outbound";
     const LABEL: &'static str = "Outbound";
+    const DESCRIPTION: &'static str =
+        "Manage connections that send namespace data to other systems.";
 
     fn plugin_type(plugin: &Self::Plugin) -> &'static str {
         plugin.kind()

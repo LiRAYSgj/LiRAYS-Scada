@@ -23,6 +23,7 @@ impl PluginKind for InboundConnections {
 
     const TABLE: &'static str = "inbound";
     const LABEL: &'static str = "Inbound";
+    const DESCRIPTION: &'static str = "Manage connections that bring data into the namespace.";
 
     fn plugin_type(plugin: &Self::Plugin) -> &'static str {
         plugin.kind()

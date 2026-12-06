@@ -7,7 +7,11 @@
 
   type ThemeMode = "light" | "dark";
   type WorkspaceMode = "designer" | "runtime";
-  type DesignerSection = "views" | "integrations";
+  /** An integrations collection, linked at `/integrations/<id>`. */
+  interface IntegrationSection {
+    id: string;
+    label: string;
+  }
 
   interface Props {
     theme: ThemeMode;
@@ -15,8 +19,10 @@
     username: string;
     authEnabled: boolean;
     showWorkspaceModeSwitch?: boolean;
-    /** Shows the designer section navigation when set. */
-    activeSection?: DesignerSection | null;
+    /** Shows the designer section navigation when set: `views` or an integration section id. */
+    activeSection?: string | null;
+    /** Until they load, a single Integrations button stands for them. */
+    integrationSections?: IntegrationSection[];
     onSelectWorkspaceMode: (mode: WorkspaceMode) => void;
     onToggleTheme: () => void;
   }
@@ -28,6 +34,7 @@
     authEnabled,
     showWorkspaceModeSwitch = true,
     activeSection = null,
+    integrationSections = [],
     onSelectWorkspaceMode,
     onToggleTheme,
   }: Props = $props();
@@ -109,14 +116,25 @@
         aria-current={activeSection === "views" ? "page" : undefined}
         onclick={() => void goto("/views")}
       />
-      <Button
-        variant="outline-muted"
-        size="sm"
-        label="Integrations"
-        selected={activeSection === "integrations"}
-        aria-current={activeSection === "integrations" ? "page" : undefined}
-        onclick={() => void goto("/integrations")}
-      />
+      {#each integrationSections as section (section.id)}
+        <Button
+          variant="outline-muted"
+          size="sm"
+          label={section.label}
+          selected={activeSection === section.id}
+          aria-current={activeSection === section.id ? "page" : undefined}
+          onclick={() => void goto(`/integrations/${section.id}`)}
+        />
+      {:else}
+        <Button
+          variant="outline-muted"
+          size="sm"
+          label="Integrations"
+          selected={activeSection !== "views"}
+          aria-current={activeSection !== "views" ? "page" : undefined}
+          onclick={() => void goto("/integrations")}
+        />
+      {/each}
     </nav>
   {/if}
 

@@ -12,8 +12,8 @@ use crate::http::{ApiResponse, AppState, resources::auth::middleware::admin_only
 pub async fn list(State(state): State<Arc<AppState>>) -> Json<ApiResponse<Vec<PluginCollection>>> {
     Json(ApiResponse::success(vec![
         state.inbound.collection(),
-        state.processors.collection(),
         state.outbound.collection(),
+        state.transforms.collection(),
     ]))
 }
 
@@ -23,4 +23,37 @@ pub fn mount(router: Router<Arc<AppState>>, state: Arc<AppState>) -> Router<Arc<
             .route("/api/plugin-collections", get(list))
             .route_layer(from_fn_with_state(state, admin_only)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::http::resources::{
+        inbound::InboundConnections, outbound::OutboundConnections, plugin_instances::PluginKind,
+        transform::Transforms,
+    };
+
+    #[test]
+    fn builtin_plugin_summaries_are_valid() {
+        let descriptors = crate::inbound::builtin_plugins()
+            .into_iter()
+            .map(|plugin| InboundConnections::descriptor(&*plugin))
+            .chain(
+                crate::transform::builtin_plugins()
+                    .into_iter()
+                    .map(|plugin| Transforms::descriptor(&*plugin)),
+            )
+            .chain(
+                crate::outbound::builtin_plugins()
+                    .into_iter()
+                    .map(|plugin| OutboundConnections::descriptor(&*plugin)),
+            );
+        for descriptor in descriptors {
+            assert_eq!(
+                descriptor.validate_summary(),
+                Ok(()),
+                "{}",
+                descriptor.plugin_type
+            );
+        }
+    }
 }

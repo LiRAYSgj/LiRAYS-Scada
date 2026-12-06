@@ -84,7 +84,7 @@ When code and docs conflict, code wins and this file should be updated.
 
 ### Designer routes
 
-- `/views`, `/views/[id]` and `/integrations` page files are placeholders.
+- `/views`, `/views/[id]`, `/integrations` and `/integrations/[collection]` page files are placeholders.
 - Real stateful logic lives in `src/routes/(app)/+layout.svelte`.
 
 ## 3) Data Channels
@@ -126,12 +126,15 @@ It owns route-driven mode switches and coordinates all feature modules.
 
 ### Primary UI composition
 
-- Toolbar: `PageToolbar` (with `Views | Integrations` navigation via `activeSection`)
+- Toolbar: `PageToolbar` (`Views` plus one button per integrations collection, such as
+  `Inbound | Outbound | Transforms`, via `activeSection` and `integrationSections`; the
+  layout loads the collections on mount)
 - Left pane: `VariableTree`
 - Right pane:
   - `ViewsListPanel` when route is `/views`
   - View editor (`ViewEditorHeader` + `SvelteFlow` + `GraphInspector`) when `/views/:id`
-  - `PluginInstancesPanel` when route is `/integrations` (see section 8b)
+  - `PluginInstancesPanel` when route is `/integrations/:collection` (see section 8b);
+    `/integrations` alone redirects to the first collection
 - Dialogs: `WorkspaceConfirmDialogs`
 - Namespace modal: `NamespaceBuilder`
 
@@ -278,7 +281,7 @@ If you add async loaders here, follow the same serial pattern.
 - Feature folder: `src/lib/features/plugin-instances/`
   - `api/plugin-instances-api.ts`: `GET /api/plugin-collections` plus the
     generic instance CRUD under each collection's `base_path`
-    (today `/api/inbound`, `/api/processors` and `/api/outbound`), and
+    (today `/api/inbound`, `/api/outbound` and `/api/transforms`), and
     `GET /api/namespace/variables` for folder expansion.
   - `types.ts`: mirrors the backend form descriptor (`src/plugin_form.rs`).
   - `form-schema.ts`: pure helpers (defaults, `visible_when`, zod-based
@@ -291,8 +294,12 @@ If you add async loaders here, follow the same serial pattern.
   - `tree-path-drag.ts`: drag payload for dropping tree paths into `tag` fields,
     plus pure helpers (type mapping, `accepts` check, duplicate-free append).
   - `components/PluginInstancesPanel.svelte`: owns all state (collections,
-    instances, editor draft, dialogs). The layout only renders it.
-  - `components/PluginCollectionSection.svelte`: one collapsible section per collection.
+    instances, editor draft, dialogs). The layout only renders it. It shows one collection with the shared
+    `DataTable` (`src/lib/components/DataTable/`, also used by `ViewsListPanel`): name with
+    the plugin summary below it (or the last error, in red), type, status and actions
+    (enable/disable, edit, remove). Search, sorting and pagination are client-side.
+  - `summary.ts`: renders a descriptor's `summary` template (`{path}` placeholders into
+    the instance config; a list shows its first value and `+N`). Covered by `summary.spec.ts`.
   - `components/PluginInstanceEditor.svelte` + `DynamicFields.svelte` (recursive form renderer).
   - `components/TagListField.svelte`: `tag_list` input; above 50 entries it shows
     a count and, when opened, a searchable virtualized list with remove buttons.
@@ -311,7 +318,7 @@ If you add async loaders here, follow the same serial pattern.
   drop menu and preview are not used. A dropped folder becomes `folder/**` in
   fields with `folder_drop: "pattern"` (the outbound `variables` list), so the
   selection includes variables created later; with `folder_drop: "expand"`
-  (processor input lists) it becomes the paths of the variables currently
+  (transform input lists) it becomes the paths of the variables currently
   below it, filtered by `accepts` and appended without duplicates; other fields
   receive the plain path. Variables whose type is not in `accepts` are
   rejected with a message under the field.

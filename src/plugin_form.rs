@@ -66,6 +66,11 @@ pub struct PluginDescriptor {
     /// `None` when the plugin declares no form: clients edit the raw JSON configuration.
     #[schema(value_type = Option<Vec<Object>>)]
     pub fields: Option<Vec<FormField>>,
+    /// The text that tells instances apart in lists, such as `{target.host}:{target.port}`.
+    /// Each `{path}` is a dotted path into the instance configuration; see
+    /// [`PluginDescriptor::validate_summary`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 impl PluginDescriptor {
@@ -76,6 +81,7 @@ impl PluginDescriptor {
             display_name: plugin_type.into(),
             description: None,
             fields: None,
+            summary: None,
         }
     }
 
@@ -90,7 +96,62 @@ impl PluginDescriptor {
             display_name: display_name.into(),
             description: Some(description.into()),
             fields: Some(fields),
+            summary: None,
         }
+    }
+
+    /// Sets the summary template. Paths are relative to the whole instance
+    /// configuration, so wrapped forms include their prefix, such as `target.`.
+    pub fn with_summary(mut self, template: &str) -> Self {
+        self.summary = Some(template.into());
+        self
+    }
+
+    /// Checks that every `{path}` of the summary names a field that holds a
+    /// displayable value: not a secret, a JSON object, a group, or a list itself.
+    /// Lists along the path are crossed into their item fields.
+    pub fn validate_summary(&self) -> Result<(), String> {
+        let Some(template) = &self.summary else {
+            return Ok(());
+        };
+        let fields = self.fields.as_deref().unwrap_or_default();
+        let mut rest = template.as_str();
+        while let Some(start) = rest.find('{') {
+            let after = &rest[start + 1..];
+            let end = after
+                .find('}')
+                .ok_or_else(|| format!("Unclosed placeholder in summary `{template}`"))?;
+            let path = &after[..end];
+            summary_field(fields, path)
+                .map_err(|message| format!("Summary placeholder `{{{path}}}`: {message}"))?;
+            rest = &after[end + 1..];
+        }
+        if rest.contains('}') {
+            return Err(format!("Unopened placeholder in summary `{template}`"));
+        }
+        Ok(())
+    }
+}
+
+fn summary_field(fields: &[FormField], path: &str) -> Result<(), String> {
+    let (key, rest) = match path.split_once('.') {
+        Some((key, rest)) => (key, Some(rest)),
+        None => (path, None),
+    };
+    let field = fields
+        .iter()
+        .find(|field| field.key == key)
+        .ok_or_else(|| format!("no field `{key}`"))?;
+    match (&field.kind, rest) {
+        (FieldKind::Group { fields } | FieldKind::List { fields, .. }, Some(rest)) => {
+            summary_field(fields, rest)
+        }
+        (_, Some(_)) => Err(format!("`{key}` has no nested fields")),
+        (FieldKind::Secret, None) => Err("secrets cannot be shown".into()),
+        (FieldKind::Json | FieldKind::Group { .. } | FieldKind::List { .. }, None) => {
+            Err(format!("`{key}` is not a single value"))
+        }
+        (_, None) => Ok(()),
     }
 }
 
@@ -341,6 +402,48 @@ mod tests {
         let mut config = json!({"user": "a", "password": "p", "auth": {"token": "t", "x": 1}});
         redact_secrets(&fields, &mut config);
         assert_eq!(config, json!({"user": "a", "auth": {"x": 1}}));
+    }
+
+    #[test]
+    fn summary_paths_must_name_displayable_fields() {
+        let descriptor = PluginDescriptor::with_form(
+            "x",
+            "X",
+            "",
+            vec![
+                FormField::new("password", "Password", FieldKind::Secret),
+                FormField::new(
+                    "target",
+                    "Target",
+                    FieldKind::Group {
+                        fields: vec![FormField::new("host", "Host", FieldKind::Text)],
+                    },
+                ),
+                FormField::new(
+                    "variables",
+                    "Variables",
+                    FieldKind::List {
+                        min_items: None,
+                        fields: vec![FormField::new("path", "Path", FieldKind::Tag)],
+                    },
+                ),
+            ],
+        );
+        let check = |template: &str| descriptor.clone().with_summary(template).validate_summary();
+        assert!(check("{target.host} ({variables.path})").is_ok());
+        assert!(check("no placeholders").is_ok());
+        for invalid in [
+            "{password}",
+            "{target}",
+            "{variables}",
+            "{target.port}",
+            "{target.host.x}",
+            "{target.host",
+            "target.host}",
+        ] {
+            assert!(check(invalid).is_err(), "{invalid} should be rejected");
+        }
+        assert!(descriptor.validate_summary().is_ok());
     }
 
     #[test]

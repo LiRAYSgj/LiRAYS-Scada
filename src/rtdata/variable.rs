@@ -603,7 +603,7 @@ impl<S: VariableStore> VariableManager<S> {
 
     /// Apply a batch atomically in memory: infer missing variable types from the values,
     /// create their folders, validate existing constraints, and publish normal SCADA events.
-    /// Used by inbound connections and processors.
+    /// Used by inbound connections and transforms.
     /// Paths must be canonical, absolute, and free of NUL characters.
     pub async fn apply_values(&self, batch: ValueBatch) -> Result<(), String> {
         self.apply_values_with_params(batch, |_| None).await
