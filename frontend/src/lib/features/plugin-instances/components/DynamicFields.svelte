@@ -1,14 +1,21 @@
 <script lang="ts">
   import DynamicFields from "./DynamicFields.svelte";
+  import TagListField from "./TagListField.svelte";
   import { Plus, X } from "lucide-svelte";
   import { Button } from "$lib/components/Button";
   import { Input } from "$lib/components/ui/input";
   import { Textarea } from "$lib/components/ui/textarea";
   import { Checkbox } from "$lib/components/ui/checkbox";
-  import { TagsInput } from "$lib/components/ui/tags-input";
   import * as Select from "$lib/components/ui/select";
   import { createFormValues, isFieldVisible } from "../form-schema";
-  import { folderPattern, hasTreePath, readTreePath } from "../tree-path-drag";
+  import { listNamespaceVariables } from "../api/plugin-instances-api";
+  import {
+    acceptsVariable,
+    appendUniquePaths,
+    folderPattern,
+    hasTreePath,
+    readTreePath,
+  } from "../tree-path-drag";
   import type { FormErrors, FormField, FormValues } from "../types";
 
   interface Props {
@@ -30,6 +37,9 @@
     disabled = false,
   }: Props = $props();
 
+  /** Rejected drops, by field path; cleared by the next change to the field. */
+  let dropErrors = $state<Record<string, string>>({});
+
   function fieldPath(field: FormField): string {
     return path ? `${path}.${field.key}` : field.key;
   }
@@ -50,6 +60,7 @@
 
   function setValue(field: FormField, value: unknown): void {
     values[field.key] = value;
+    dropErrors[fieldPath(field)] = "";
   }
 
   function addListItem(field: FormField): void {
@@ -74,22 +85,54 @@
     }
   }
 
-  function dropTreePath(event: DragEvent, field: FormField): void {
+  /** The entries a drop adds to `field`; throws a message when the drop is rejected. */
+  async function droppedEntries(
+    field: FormField,
+    drop: NonNullable<ReturnType<typeof readTreePath>>,
+  ): Promise<string[]> {
+    if (!drop.isFolder) {
+      if (!acceptsVariable(field.accepts, drop.variableType)) {
+        throw new Error(`Accepts only ${field.accepts?.join(", ")} variables`);
+      }
+      return [drop.path];
+    }
+    if (field.folder_drop === "pattern") {
+      return [folderPattern(drop.path)];
+    }
+    if (field.folder_drop !== "expand") {
+      return [drop.path];
+    }
+    if (field.type !== "tag_list") {
+      throw new Error("Drop a variable, not a folder");
+    }
+    const paths = await listNamespaceVariables(drop.path, field.accepts);
+    if (paths.length === 0) {
+      throw new Error("No matching variables in this folder");
+    }
+    return paths;
+  }
+
+  async function dropTreePath(event: DragEvent, field: FormField): Promise<void> {
     const drop = readTreePath(event);
     if (disabled || !drop) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
-    const entry = drop.isFolder && field.folder_as_pattern ? folderPattern(drop.path) : drop.path;
-    if (field.type === "tag_list") {
-      const current = asStrings(values[field.key]);
-      if (!current.includes(entry)) {
-        setValue(field, [...current, entry]);
-      }
+    const key = fieldPath(field);
+    dropErrors[key] = "";
+    let entries: string[];
+    try {
+      entries = await droppedEntries(field, drop);
+    } catch (error) {
+      dropErrors[key] = error instanceof Error ? error.message : String(error);
       return;
     }
-    setValue(field, entry);
+    if (field.type === "tag_list") {
+      setValue(field, appendUniquePaths(asStrings(values[field.key]), entries));
+      return;
+    }
+    setValue(field, entries[0]);
   }
 
   function selectLabel(field: FormField, value: unknown): string {
@@ -101,7 +144,7 @@
 <div class="space-y-3">
   {#each fields as field (field.key)}
     {#if isFieldVisible(field, values)}
-      {@const error = errors[fieldPath(field)]}
+      {@const error = errors[fieldPath(field)] || dropErrors[fieldPath(field)]}
       <div class="space-y-1.5">
         {#if field.type !== "boolean"}
           <p class="text-xs font-medium text-foreground">
@@ -212,12 +255,11 @@
             ondragover={allowTreePathDrop}
             ondrop={(event) => dropTreePath(event, field)}
           >
-            <TagsInput
-              class="text-xs"
+            <TagListField
               value={asStrings(values[field.key])}
               onValueChange={(next) => setValue(field, next)}
               placeholder={field.placeholder ?? "Type a path or drop a variable"}
-              aria-invalid={Boolean(error)}
+              invalid={Boolean(error)}
               {disabled}
             />
           </div>

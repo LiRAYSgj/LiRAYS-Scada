@@ -1,6 +1,9 @@
 import { PlantAssetKind } from "$lib/features/graph/assets/types";
 import {
+  DECIMAL_PLACES_DEFAULT_CONFIG,
+  DECIMAL_PLACES_FIELD,
   declareInternalCustomElementWidget,
+  formatTagValue,
   getBindingValue,
   renderTemplate,
   toText,
@@ -95,12 +98,17 @@ export const sevenSegmentWidget = declareInternalCustomElementWidget({
         ],
       },
     ],
+    configSchema: [DECIMAL_PLACES_FIELD],
+    defaultConfig: { ...DECIMAL_PLACES_DEFAULT_CONFIG },
   },
   tagName: "lirays-widget-seven-segment",
   styles,
   render: (data) => {
     const raw = getBindingValue(data, "value") ?? data.liveValue;
-    const display = normalizeDisplayValue(raw);
+    const display =
+      typeof raw === "number"
+        ? formatTagValue(data, "value", raw)
+        : normalizeDisplayValue(raw);
     const { html: digitsHtml, count: digitCount } = displaySvg(display);
     const bodyHtml = renderTemplate(template, {
       digits_html: digitsHtml,

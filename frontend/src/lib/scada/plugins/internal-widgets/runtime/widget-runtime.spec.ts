@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlantAssetNodeData } from "$lib/features/graph/assets/types";
 import {
+  formatTagValue,
   getBindingNumericRange,
   resolveNumericRange,
   toPercentInRange,
@@ -112,5 +113,81 @@ describe("getBindingNumericRange", () => {
       min: 0,
       max: 100,
     });
+  });
+});
+
+describe("formatTagValue", () => {
+  function widget(
+    dataType: string,
+    widgetConfig?: Record<string, unknown>,
+  ): PlantAssetNodeData {
+    return {
+      assetKind: "gauge",
+      title: "Test",
+      sourceNode: { id: "tag-1", name: "Tag", path: "/Tag", kind: "tag" },
+      bindings: {
+        value: [
+          { id: "tag-1", name: "Tag", path: "/Tag", kind: "tag", dataType },
+        ],
+      },
+      widgetConfig,
+    } as PlantAssetNodeData;
+  }
+
+  it("shows float values with 2 decimal places by default", () => {
+    const data = widget("VAR_DATA_TYPE_FLOAT");
+    expect(formatTagValue(data, "value", 12.34567)).toBe("12.35");
+    expect(formatTagValue(data, "value", 3)).toBe("3.00");
+  });
+
+  it("uses the configured decimal places, clamped to 0-10", () => {
+    const value = 1.123456789012345;
+    expect(
+      formatTagValue(
+        widget("VAR_DATA_TYPE_FLOAT", { decimalPlaces: 0 }),
+        "value",
+        value,
+      ),
+    ).toBe("1");
+    expect(
+      formatTagValue(
+        widget("VAR_DATA_TYPE_FLOAT", { decimalPlaces: 4 }),
+        "value",
+        value,
+      ),
+    ).toBe("1.1235");
+    expect(
+      formatTagValue(
+        widget("VAR_DATA_TYPE_FLOAT", { decimalPlaces: 25 }),
+        "value",
+        value,
+      ),
+    ).toBe("1.1234567890");
+    expect(
+      formatTagValue(
+        widget("VAR_DATA_TYPE_FLOAT", { decimalPlaces: -3 }),
+        "value",
+        value,
+      ),
+    ).toBe("1");
+    expect(
+      formatTagValue(
+        widget("VAR_DATA_TYPE_FLOAT", { decimalPlaces: "x" }),
+        "value",
+        value,
+      ),
+    ).toBe("1.12");
+  });
+
+  it("keeps integer variables and non-numeric values unchanged", () => {
+    expect(formatTagValue(widget("VAR_DATA_TYPE_INTEGER"), "value", 42)).toBe(
+      "42",
+    );
+    expect(formatTagValue(widget("VAR_DATA_TYPE_TEXT"), "value", "on")).toBe(
+      "on",
+    );
+    expect(
+      formatTagValue(widget("VAR_DATA_TYPE_FLOAT"), "value", undefined),
+    ).toBe("--");
   });
 });

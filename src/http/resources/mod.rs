@@ -1,10 +1,12 @@
 pub mod auth;
 pub mod docs;
 pub mod inbound;
+pub mod namespace;
 pub mod outbound;
 pub mod patoken;
 pub mod plugin_collections;
 pub mod plugin_instances;
+pub mod processor;
 pub mod static_files;
 pub mod user;
 pub mod views;

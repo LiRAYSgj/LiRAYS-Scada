@@ -1,17 +1,12 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use lirays_scada_proto::namespace::v1::VarIdValue;
 use serde_json::Value;
 
-use crate::plugin_form::PluginDescriptor;
+use crate::plugin_form::{ConfigError, PluginDescriptor};
+pub use crate::rtdata::variable::ValueBatch;
 
 #[cfg(feature = "simulator")]
 pub mod simulator;
-
-/// A batch of canonical namespace paths and typed values, without variable definitions.
-pub struct InboundBatch {
-    pub values: Vec<VarIdValue>,
-}
 
 /// Parameters of one variable, keyed by name.
 pub type VariableParams = serde_json::Map<String, Value>;
@@ -21,7 +16,7 @@ pub type VariableParams = serde_json::Map<String, Value>;
 pub trait InboundConnection: Send {
     fn next_batch(
         &mut self,
-    ) -> Pin<Box<dyn Future<Output = Result<InboundBatch, String>> + Send + '_>>;
+    ) -> Pin<Box<dyn Future<Output = Result<ValueBatch, String>> + Send + '_>>;
 
     /// Parameters of the variable at `path`, read only when an inbound batch creates
     /// that variable. Only the keys named exactly `min` and `max`, with numeric values,
@@ -40,7 +35,7 @@ pub trait InboundPlugin: Send + Sync {
         &self,
         instance_id: &str,
         config: &Value,
-    ) -> Result<Box<dyn InboundConnection>, String>;
+    ) -> Result<Box<dyn InboundConnection>, ConfigError>;
 
     /// The configuration form shown to clients. Without one, clients edit raw JSON.
     fn descriptor(&self) -> PluginDescriptor {

@@ -134,7 +134,7 @@
       />
     {/if}
     {#if saveError}
-      <p class="min-w-0 flex-1 truncate text-xs text-destructive" title={saveError}>
+      <p class="min-w-0 flex-1 text-xs break-words text-destructive">
         {saveError}
       </p>
     {:else}

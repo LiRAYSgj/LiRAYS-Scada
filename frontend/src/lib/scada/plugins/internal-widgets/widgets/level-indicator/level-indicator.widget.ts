@@ -1,6 +1,9 @@
 import { PlantAssetKind } from "$lib/features/graph/assets/types";
 import {
+  DECIMAL_PLACES_DEFAULT_CONFIG,
+  DECIMAL_PLACES_FIELD,
   declareInternalCustomElementWidget,
+  formatTagValue,
   getBindingNumericRange,
   getBindingUnit,
   getBindingValue,
@@ -101,11 +104,13 @@ export const levelIndicatorWidget = declareInternalCustomElementWidget({
         label: "Show Face Borders",
         type: "boolean",
       },
+      DECIMAL_PLACES_FIELD,
     ],
     defaultConfig: {
       renderMode: "3d",
       levelColor: DEFAULT_LEVEL_COLOR,
       showFaceBorders: true,
+      ...DECIMAL_PLACES_DEFAULT_CONFIG,
     },
     capabilities: {
       keepAspectRatio: false,
@@ -120,7 +125,8 @@ export const levelIndicatorWidget = declareInternalCustomElementWidget({
     const numeric = toNumeric(raw);
     const range = getBindingNumericRange(data, "level");
     const levelPercent = toPercentInRange(raw, range);
-    const levelLabel = numeric === null ? "--" : String(numeric);
+    const levelLabel =
+      numeric === null ? "--" : formatTagValue(data, "level", numeric);
     const unit = getBindingUnit(data, "level");
 
     const renderMode = resolveRenderMode(

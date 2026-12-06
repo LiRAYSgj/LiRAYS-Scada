@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, pin::Pin, time::Duration};
+use std::{collections::HashMap, future::Future, pin::Pin, time::Duration};
 
 use lirays_scada_proto::namespace::v1::{Value, VarIdValue, value::Typed};
 use rand::RngExt;
@@ -6,8 +6,8 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
-use super::{InboundBatch, InboundConnection, InboundPlugin, VariableParams};
-use crate::plugin_form::{FieldKind, FormField, PluginDescriptor};
+use super::{InboundConnection, InboundPlugin, ValueBatch, VariableParams};
+use crate::plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor};
 use crate::rtdata::parser::{clone_name, parse_repeated_name, repeated_name_count};
 
 /// Upper bound for the variables of one instance after expanding path patterns.
@@ -33,9 +33,7 @@ impl SimulatorConfig {
         let period = Duration::from_millis(self.interval_ms);
         let start = Instant::now();
         if period.is_zero() || start.checked_add(period).is_none() {
-            return Err(
-                "interval_ms must be a positive, supported duration in milliseconds".into(),
-            );
+            return Err("Must be a positive, supported duration in milliseconds".into());
         }
         let mut interval = tokio::time::interval_at(start, period);
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -72,23 +70,14 @@ struct VariableConfig {
     phase_degrees: f64,
     min: f64,
     max: f64,
-    decimal_places: Option<u32>,
-}
-
-#[derive(Clone)]
-struct DecimalRange {
-    scale: f64,
-    min: i64,
-    max: i64,
-}
-
-struct SimulatedVariable {
-    config: VariableConfig,
-    decimals: Option<DecimalRange>,
+    /// Accepted and ignored so instances saved before display precision moved to the
+    /// view widgets keep loading; saving them from the UI drops the key.
+    #[serde(default, rename = "decimal_places")]
+    _decimal_places: Option<serde::de::IgnoredAny>,
 }
 
 struct Simulator {
-    variables: Vec<SimulatedVariable>,
+    variables: Vec<VariableConfig>,
     /// Indexes of `variables` sorted by path.
     by_path: Vec<usize>,
     interval: Interval,
@@ -159,11 +148,6 @@ impl InboundPlugin for SimulatorPlugin {
                             )
                             .default_value(json!(0))
                             .visible_when("waveform", periodic),
-                            FormField::new(
-                                "decimal_places",
-                                "Decimal places",
-                                FieldKind::integer(Some(0.0), Some(15.0)),
-                            ),
                         ],
                     },
                 )
@@ -176,99 +160,89 @@ impl InboundPlugin for SimulatorPlugin {
         &self,
         _instance_id: &str,
         config: &serde_json::Value,
-    ) -> Result<Box<dyn InboundConnection>, String> {
+    ) -> Result<Box<dyn InboundConnection>, ConfigError> {
         let config: SimulatorInstanceConfig =
             serde_json::from_value(config.clone()).map_err(|e| e.to_string())?;
         if config.variables.is_empty() {
-            return Err("variables must contain at least one variable".into());
+            return Err(ConfigError::at("variables", "Add at least one variable"));
         }
-        let mut paths = HashSet::new();
+        // Expanded path -> index of the configured entry it came from.
+        let mut sources = HashMap::new();
         let mut variables = Vec::new();
-        for mut variable in config.variables {
-            if !variable.min.is_finite()
-                || !variable.max.is_finite()
+        for (index, mut variable) in config.variables.into_iter().enumerate() {
+            let field = |key: &str| format!("variables.{index}.{key}");
+            if !variable.min.is_finite() {
+                return Err(ConfigError::at(field("min"), "Must be a finite number"));
+            }
+            if !variable.max.is_finite()
                 || variable.min > variable.max
                 || !(variable.max - variable.min).is_finite()
             {
-                return Err(
-                    "min and max must be finite, min <= max, and their difference finite".into(),
-                );
+                return Err(ConfigError::at(
+                    field("max"),
+                    "Must be finite and not below min",
+                ));
             }
             if !variable.phase_degrees.is_finite() {
-                return Err(format!("phase_degrees must be finite: {}", variable.path));
+                return Err(ConfigError::at(
+                    field("phase_degrees"),
+                    "Must be a finite number",
+                ));
             }
             if variable.waveform == Waveform::Random {
                 if variable.period_ms.is_some() || variable.phase_degrees != 0.0 {
-                    return Err(format!(
-                        "period_ms and phase_degrees apply only to periodic waveforms: {}",
-                        variable.path
+                    return Err(ConfigError::at(
+                        field("waveform"),
+                        "period_ms and phase_degrees apply only to periodic waveforms",
                     ));
                 }
             } else if !variable.period_ms.is_some_and(|period| period > 0) {
-                return Err(format!(
-                    "A positive period_ms is required: {}",
-                    variable.path
+                return Err(ConfigError::at(
+                    field("period_ms"),
+                    "A positive period is required",
                 ));
             }
-            let decimals = if let Some(places) = variable.decimal_places {
-                if places > 15 {
-                    return Err("decimal_places must be between 0 and 15".into());
-                }
-                let scale = 10_f64.powi(places as i32);
-                let scaled_min = variable.min * scale;
-                let scaled_max = variable.max * scale;
-                if scaled_min.abs() > 9_007_199_254_740_991.0
-                    || scaled_max.abs() > 9_007_199_254_740_991.0
-                {
-                    return Err("Range is too large for the requested decimal_places".into());
-                }
-                // Compare after division to avoid excluding endpoints such as 0.07
-                // because their multiplication by a power of ten is inexact.
-                let mut min = scaled_min.round() as i64;
-                let mut max = scaled_max.round() as i64;
-                if (min as f64 / scale) < variable.min {
-                    min += 1;
-                }
-                if (max as f64 / scale) > variable.max {
-                    max -= 1;
-                }
-                if min > max {
-                    return Err("Range contains no value at the requested decimal_places".into());
-                }
-                Some(DecimalRange { scale, min, max })
-            } else {
-                None
-            };
             let pattern = std::mem::take(&mut variable.path);
             let remaining = MAX_SIMULATED_VARIABLES.saturating_sub(variables.len());
-            for path in expand_path_pattern(&pattern, remaining)? {
+            let paths = expand_path_pattern(&pattern, remaining)
+                .map_err(|error| ConfigError::at(field("path"), error))?;
+            for path in paths {
                 if path.contains('\0') || path != crate::rtdata::utils::normalize_path(&path) {
-                    return Err(format!("Invalid namespace path: {path:?}"));
+                    return Err(ConfigError::at(
+                        field("path"),
+                        format!("Invalid namespace path: {path:?}"),
+                    ));
                 }
-                if !paths.insert(path.clone()) {
-                    return Err(format!("Duplicate variable path: {path}"));
+                if sources.insert(path.clone(), index).is_some() {
+                    return Err(ConfigError::at(
+                        field("path"),
+                        format!("Duplicate variable path: {path}"),
+                    ));
                 }
-                variables.push(SimulatedVariable {
-                    config: VariableConfig {
-                        path,
-                        ..variable.clone()
-                    },
-                    decimals: decimals.clone(),
+                variables.push(VariableConfig {
+                    path,
+                    ..variable.clone()
                 });
             }
         }
-        for path in &paths {
+        for path in sources.keys() {
             let mut parent = path.as_str();
             while let Some((prefix, _)) = parent.rsplit_once('/') {
-                if paths.contains(prefix) {
-                    return Err(format!("Variable cannot be a parent folder: {prefix}"));
+                if let Some(parent_index) = sources.get(prefix) {
+                    return Err(ConfigError::at(
+                        format!("variables.{parent_index}.path"),
+                        format!("A variable cannot also be the parent folder of {path}"),
+                    ));
                 }
                 parent = prefix;
             }
         }
-        let interval = config.simulator.create_interval()?;
+        let interval = config
+            .simulator
+            .create_interval()
+            .map_err(|error| ConfigError::at("interval_ms", error))?;
         let mut by_path: Vec<usize> = (0..variables.len()).collect();
-        let path_at = |index: usize| variables.get(index).map(|v| v.config.path.as_str());
+        let path_at = |index: usize| variables.get(index).map(|v| v.path.as_str());
         by_path.sort_unstable_by(|&a, &b| path_at(a).cmp(&path_at(b)));
         Ok(Box::new(Simulator {
             variables,
@@ -313,12 +287,12 @@ fn expand_path_pattern(pattern: &str, limit: usize) -> Result<Vec<String>, Strin
 
 impl InboundConnection for Simulator {
     fn variable_params(&self, path: &str) -> Option<VariableParams> {
-        let path_at = |index: usize| self.variables.get(index).map(|v| v.config.path.as_str());
+        let path_at = |index: usize| self.variables.get(index).map(|v| v.path.as_str());
         let position = self
             .by_path
             .binary_search_by(|&index| path_at(index).cmp(&Some(path)))
             .ok()?;
-        let config = &self.variables.get(*self.by_path.get(position)?)?.config;
+        let config = self.variables.get(*self.by_path.get(position)?)?;
         let mut params = VariableParams::new();
         params.insert("min".into(), json!(config.min));
         params.insert("max".into(), json!(config.max));
@@ -327,7 +301,7 @@ impl InboundConnection for Simulator {
 
     fn next_batch(
         &mut self,
-    ) -> Pin<Box<dyn Future<Output = Result<InboundBatch, String>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = Result<ValueBatch, String>> + Send + '_>> {
         Box::pin(async move {
             self.interval.tick().await;
             let now = Instant::now();
@@ -338,8 +312,7 @@ impl InboundConnection for Simulator {
             let values = self
                 .variables
                 .iter()
-                .map(|variable| {
-                    let config = &variable.config;
+                .map(|config| {
                     let phase = config.period_ms.filter(|ms| *ms > 0).map(|ms| {
                         let period = Duration::from_millis(ms).as_secs_f64();
                         ((elapsed % period) / period
@@ -356,34 +329,20 @@ impl InboundConnection for Simulator {
                         (Waveform::Ramp, Some(phase)) => Some(phase),
                         _ => None,
                     };
-                    let value = match (fraction, &variable.decimals) {
-                        (None, Some(range)) => {
-                            rng.random_range(range.min..=range.max) as f64 / range.scale
-                        }
-                        (None, None) => rng.random_range(config.min..=config.max),
-                        (Some(fraction), decimals) => {
-                            let value = (config.min + (config.max - config.min) * fraction)
-                                .clamp(config.min, config.max);
-                            match decimals {
-                                Some(range) => {
-                                    (value * range.scale)
-                                        .round()
-                                        .clamp(range.min as f64, range.max as f64)
-                                        / range.scale
-                                }
-                                None => value,
-                            }
-                        }
+                    let value = match fraction {
+                        None => rng.random_range(config.min..=config.max),
+                        Some(fraction) => (config.min + (config.max - config.min) * fraction)
+                            .clamp(config.min, config.max),
                     };
                     VarIdValue {
-                        var_id: variable.config.path.clone(),
+                        var_id: config.path.clone(),
                         value: Some(Value {
                             typed: Some(Typed::FloatValue(value)),
                         }),
                     }
                 })
                 .collect();
-            Ok(InboundBatch { values })
+            Ok(ValueBatch { values })
         })
     }
 }
@@ -416,7 +375,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn random_uses_configured_interval_and_skips_missed_ticks() {
         let mut source = SimulatorPlugin
-            .create("test", &json!({"interval_ms":250,"variables":[{"path":"/test/first","min":7,"max":7},{"path":"/test/second","min":0.07,"max":0.07,"decimal_places":2}]}))
+            .create("test", &json!({"interval_ms":250,"variables":[{"path":"/test/first","min":7,"max":7},{"path":"/test/second","min":0.07,"max":0.07}]}))
             .unwrap();
         let first = source.next_batch().await.unwrap();
         assert_eq!(first.values.len(), 2);
@@ -446,44 +405,25 @@ mod tests {
         next.await.unwrap();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn random_precision_preserves_bounds_and_decimal_endpoints() {
-        for (min, max, places) in [
-            (0.07, 0.07, 2),
-            (1.1, 1.1, 2),
-            (-0.075, -0.065, 2),
-            (0.001, 0.029, 2),
-            (-2.9, 2.9, 0),
-        ] {
-            let mut source = SimulatorPlugin
-                .create(
-                    "test",
-                    &json!({"variables":[{"path":"/test","min":min,"max":max,"decimal_places":places}]}),
-                )
-                .unwrap();
-            for _ in 0..20 {
-                let batch = source.next_batch().await.unwrap();
-                let Some(Typed::FloatValue(value)) = batch.values[0].value.as_ref().unwrap().typed
-                else {
-                    panic!("Expected float");
-                };
-                assert!(value >= min && value <= max);
-                let scale = 10_f64.powi(places);
-                assert!((value * scale - (value * scale).round()).abs() < 1e-9);
-            }
-        }
-        for config in [
-            json!({"variables":[{"path":"/test","min":0,"max":1,"decimal_places":16}]}),
-            json!({"variables":[{"path":"/test","min":0,"max":1,"decimal_places":-1}]}),
-            json!({"variables":[{"path":"/test","min":0,"max":1,"decimal_places":1.5}]}),
-            json!({"variables":[{"path":"/test","min":0.001,"max":0.009,"decimal_places":2}]}),
-            json!({"variables":[{"path":"/test","min":1e20,"max":1e21,"decimal_places":2}]}),
-        ] {
-            assert!(
-                SimulatorPlugin.create("test", &config).is_err(),
-                "Accepted {config}"
-            );
-        }
+    #[tokio::test]
+    async fn legacy_decimal_places_are_accepted_and_ignored() {
+        let mut source = SimulatorPlugin
+            .create(
+                "test",
+                &json!({"variables":[{"path":"/test","min":0.123,"max":0.123,"decimal_places":1}]}),
+            )
+            .unwrap();
+        let batch = source.next_batch().await.unwrap();
+        assert_eq!(
+            batch.values[0].value.as_ref().unwrap().typed,
+            Some(Typed::FloatValue(0.123))
+        );
+        let descriptor = SimulatorPlugin.descriptor();
+        assert!(
+            !serde_json::to_string(&descriptor.fields)
+                .unwrap()
+                .contains("decimal_places")
+        );
     }
 
     #[tokio::test]
@@ -493,16 +433,47 @@ mod tests {
                 .create("test", &json!({"variables":[]}))
                 .is_err()
         );
-        for path in ["relative", "/", "/a//b", "/a/", "/bad\0path", "/a", "/a/b"] {
+        for (path, field) in [
+            ("relative", "variables.1.path"),
+            ("/", "variables.1.path"),
+            ("/a//b", "variables.1.path"),
+            ("/a/", "variables.1.path"),
+            ("/bad\0path", "variables.1.path"),
+            ("/a", "variables.1.path"),
+            ("/a/b", "variables.0.path"),
+        ] {
             let config = json!({"variables":[
                 {"path":"/a","min":0,"max":10},
                 {"path":path,"min":0,"max":10}
             ]});
-            assert!(
-                SimulatorPlugin.create("test", &config).is_err(),
-                "Accepted {config}"
-            );
+            match SimulatorPlugin.create("test", &config) {
+                Err(error) => assert_eq!(error.field.as_deref(), Some(field), "{config}"),
+                Ok(_) => panic!("Accepted {config}"),
+            }
         }
+    }
+
+    #[tokio::test]
+    async fn errors_name_the_field_at_fault() {
+        let variable = json!({"path":"/ok","min":0,"max":10});
+        for (bad, field) in [
+            (json!({"path":"/x","min":5,"max":1}), "variables.1.max"),
+            (
+                json!({"path":"/x","waveform":"sine","min":0,"max":1}),
+                "variables.1.period_ms",
+            ),
+            (
+                json!({"path":"/x","period_ms":100,"min":0,"max":1}),
+                "variables.1.waveform",
+            ),
+        ] {
+            let config = json!({"variables":[variable, bad]});
+            let error = SimulatorPlugin.create("test", &config).err().unwrap();
+            assert_eq!(error.field.as_deref(), Some(field), "{config}");
+        }
+        let config = json!({"interval_ms":0,"variables":[variable]});
+        let error = SimulatorPlugin.create("test", &config).err().unwrap();
+        assert_eq!(error.field.as_deref(), Some("interval_ms"));
     }
 
     #[tokio::test]
@@ -576,14 +547,14 @@ mod tests {
                 {"path":"/square","waveform":"square","min":0,"max":10,"period_ms":1000},
                 {"path":"/ramp","waveform":"ramp","min":0,"max":10,"period_ms":1000},
                 {"path":"/shifted","waveform":"sine","min":0,"max":10,"period_ms":1000,"phase_degrees":90},
-                {"path":"/negative","waveform":"ramp","min":0,"max":10,"period_ms":2000,"phase_degrees":-90,"decimal_places":1}
+                {"path":"/negative","waveform":"ramp","min":0,"max":10,"period_ms":2000,"phase_degrees":-90}
             ]
         })).unwrap();
         for expected in [
             [5.0, 10.0, 0.0, 10.0, 7.5],
-            [10.0, 10.0, 2.5, 5.0, 8.8],
+            [10.0, 10.0, 2.5, 5.0, 8.75],
             [5.0, 0.0, 5.0, 0.0, 0.0],
-            [0.0, 0.0, 7.5, 5.0, 1.3],
+            [0.0, 0.0, 7.5, 5.0, 1.25],
             [5.0, 10.0, 0.0, 10.0, 2.5],
         ] {
             let batch = source.next_batch().await.unwrap();

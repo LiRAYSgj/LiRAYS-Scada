@@ -11,7 +11,7 @@ use super::plugin_instances::{InstanceState, InstanceStatus, PluginKind};
 use crate::{
     http::{AppState, resources::auth::middleware::admin_only},
     inbound::{InboundConnection, InboundPlugin},
-    plugin_form::PluginDescriptor,
+    plugin_form::{ConfigError, PluginDescriptor},
     rtdata::variable::VariableManager,
 };
 
@@ -36,7 +36,7 @@ impl PluginKind for InboundConnections {
         plugin: &Self::Plugin,
         instance_id: &str,
         config: &Value,
-    ) -> Result<Self::Prepared, String> {
+    ) -> Result<Self::Prepared, ConfigError> {
         plugin.create(instance_id, config)
     }
 
@@ -57,7 +57,7 @@ impl PluginKind for InboundConnections {
                 Ok(batch) => {
                     let source = &mut source;
                     variables
-                        .apply_inbound_with_params(batch, move |path| source.variable_params(path))
+                        .apply_values_with_params(batch, move |path| source.variable_params(path))
                         .await
                 }
                 Err(error) => Err(error),

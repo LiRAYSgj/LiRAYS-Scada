@@ -25,6 +25,11 @@ use super::store::{FjallStore, VariableStore, WriteBatch};
 use super::utils::{CachedValue, get_ancestors, normalize_path};
 use crate::http::resources::user::model::Role;
 
+/// A batch of canonical namespace paths and typed values, without variable definitions.
+pub struct ValueBatch {
+    pub values: Vec<VarIdValue>,
+}
+
 pub struct VariableManager<S: VariableStore = FjallStore> {
     store: S,
     pub values_cache: RwLock<HashMap<String, CachedValue>>,
@@ -596,18 +601,19 @@ impl<S: VariableStore> VariableManager<S> {
     // Values are stored in a cache HashMap
     // /folder/path/var1: (varDataType, Option<Typed>)
 
-    /// Apply an inbound batch atomically in memory: infer missing variable types,
+    /// Apply a batch atomically in memory: infer missing variable types from the values,
     /// create their folders, validate existing constraints, and publish normal SCADA events.
+    /// Used by inbound connections and processors.
     /// Paths must be canonical, absolute, and free of NUL characters.
-    pub async fn apply_inbound(&self, batch: crate::inbound::InboundBatch) -> Result<(), String> {
-        self.apply_inbound_with_params(batch, |_| None).await
+    pub async fn apply_values(&self, batch: ValueBatch) -> Result<(), String> {
+        self.apply_values_with_params(batch, |_| None).await
     }
 
-    /// Like `apply_inbound`, but numeric variables created by the batch take the `min` and `max`
+    /// Like `apply_values`, but numeric variables created by the batch take the `min` and `max`
     /// entries of `params(path)` as their limits. See `InboundConnection::variable_params`.
-    pub async fn apply_inbound_with_params(
+    pub async fn apply_values_with_params(
         &self,
-        batch: crate::inbound::InboundBatch,
+        batch: ValueBatch,
         mut params: impl FnMut(&str) -> Option<crate::inbound::VariableParams> + Send,
     ) -> Result<(), String> {
         if batch.values.is_empty() {
@@ -733,7 +739,7 @@ impl<S: VariableStore> VariableManager<S> {
         for update in updates {
             let typed = update.value.as_ref().and_then(|v| v.typed.clone());
             let Some(cached) = cache.get_mut(&update.var_id) else {
-                warn!("Inbound: cache entry vanished for {}", update.var_id);
+                warn!("Apply values: cache entry vanished for {}", update.var_id);
                 continue;
             };
             cached.val = typed.clone();
@@ -1285,7 +1291,7 @@ mod tests {
         let dir = temp_vm_dir("vm_inbound");
         let vm = build_vm(&dir);
         let mut events = vm.register_listener().await;
-        vm.apply_inbound(crate::inbound::InboundBatch {
+        vm.apply_values(ValueBatch {
             values: vec![
                 VarIdValue {
                     var_id: "/plant/line/temperature".into(),
@@ -1346,7 +1352,7 @@ mod tests {
                 typed: Some(Typed::FloatValue(1.0)),
             }),
         };
-        vm.apply_inbound(crate::inbound::InboundBatch {
+        vm.apply_values(ValueBatch {
             values: vec![
                 float("/top"),
                 float("/plant/line1/temp"),
@@ -1407,8 +1413,8 @@ mod tests {
             };
             params.as_object().cloned()
         };
-        vm.apply_inbound_with_params(
-            crate::inbound::InboundBatch {
+        vm.apply_values_with_params(
+            ValueBatch {
                 values: vec![
                     value("/limited", Typed::FloatValue(5.0)),
                     value("/other_names", Typed::IntegerValue(50)),
@@ -1437,8 +1443,8 @@ mod tests {
             assert_eq!((cache["/text"].min, cache["/text"].max), (None, None));
         }
         let rejected = vm
-            .apply_inbound_with_params(
-                crate::inbound::InboundBatch {
+            .apply_values_with_params(
+                ValueBatch {
                     values: vec![value("/limited", Typed::FloatValue(11.0))],
                 },
                 params,
@@ -1446,8 +1452,8 @@ mod tests {
             .await;
         assert!(rejected.is_err());
         let invalid = vm
-            .apply_inbound_with_params(
-                crate::inbound::InboundBatch {
+            .apply_values_with_params(
+                ValueBatch {
                     values: vec![value("/inverted", Typed::FloatValue(1.0))],
                 },
                 |_| serde_json::json!({"min": 2, "max": 1}).as_object().cloned(),
@@ -1469,7 +1475,7 @@ mod tests {
         let vm = build_vm(&dir);
         for path in ["/a/b", "relative", "/", "/a//b", "/bad\0name"] {
             let result = vm
-                .apply_inbound(crate::inbound::InboundBatch {
+                .apply_values(ValueBatch {
                     values: vec![
                         VarIdValue {
                             var_id: "/a".into(),
@@ -1500,7 +1506,7 @@ mod tests {
             .status,
             OperationStatus::Ok as i32
         );
-        vm.apply_inbound(crate::inbound::InboundBatch {
+        vm.apply_values(ValueBatch {
             values: vec![VarIdValue {
                 var_id: "/bounded".into(),
                 value: Some(Value {
@@ -1515,7 +1521,7 @@ mod tests {
             Some(Typed::IntegerValue(4))
         );
         let result = vm
-            .apply_inbound(crate::inbound::InboundBatch {
+            .apply_values(ValueBatch {
                 values: vec![
                     VarIdValue {
                         var_id: "/new".into(),

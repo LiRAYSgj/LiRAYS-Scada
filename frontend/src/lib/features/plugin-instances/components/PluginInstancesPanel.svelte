@@ -10,14 +10,17 @@
     deletePluginInstance,
     listPluginCollections,
     listPluginInstances,
+    PluginInstanceError,
     updatePluginInstance,
   } from "../api/plugin-instances-api";
   import {
     buildConfigPatch,
     createFormValues,
     formValuesToConfig,
+    isVisibleFieldPath,
     parseJsonObject,
     validateFormValues,
+    valueAtPath,
   } from "../form-schema";
   import type {
     FormErrors,
@@ -28,6 +31,15 @@
   } from "../types";
 
   const STATUS_REFRESH_MS = 3_000;
+
+  /** A save rejected by the server for one field; shown until that field changes. */
+  interface ServerFieldError {
+    /** Key in `errors`: `name`, a form field path, or `config` for raw JSON. */
+    key: string;
+    message: string;
+    /** The field's value when it was rejected, as JSON. */
+    rejected: string;
+  }
 
   interface EditorTarget {
     collectionId: string;
@@ -46,8 +58,10 @@
   let target = $state<EditorTarget | null>(null);
   let draft = $state<PluginInstanceDraft | null>(null);
   let draftSnapshot = $state("");
-  let errors = $state<FormErrors>({});
+  /** Set by the first save attempt; from then on errors follow every edit. */
+  let validating = $state(false);
   let saveError = $state("");
+  let serverFieldError = $state<ServerFieldError | null>(null);
   let saving = $state(false);
 
   let deleteDialogOpen = $state(false);
@@ -72,6 +86,46 @@
     draft && targetCollection ? findDescriptor(targetCollection, draft.pluginType) : null,
   );
   const dirty = $derived(draft !== null && JSON.stringify(draft) !== draftSnapshot);
+  const errors = $derived.by(() => {
+    if (!draft) {
+      return {};
+    }
+    const next = validating ? validateDraft(draft).errors : {};
+    if (
+      serverFieldError &&
+      !next[serverFieldError.key] &&
+      fieldValue(draft, serverFieldError.key) === serverFieldError.rejected
+    ) {
+      next[serverFieldError.key] = serverFieldError.message;
+    }
+    return next;
+  });
+
+  function fieldValue(current: PluginInstanceDraft, key: string): string {
+    if (key === "name") {
+      return JSON.stringify(current.name);
+    }
+    if (key === "config" && !targetDescriptor?.fields) {
+      return JSON.stringify(current.rawConfig);
+    }
+    return JSON.stringify(valueAtPath(current.values, key) ?? null);
+  }
+
+  /** Where to show an error the server reported for `field`, or `null` for the general message. */
+  function serverErrorKey(current: PluginInstanceDraft, field: string | undefined): string | null {
+    if (field === "name") {
+      return "name";
+    }
+    if (!field?.startsWith("config.")) {
+      return null;
+    }
+    const fields = targetDescriptor?.fields;
+    if (!fields) {
+      return "config";
+    }
+    const path = field.slice("config.".length);
+    return isVisibleFieldPath(fields, current.values, path) ? path : null;
+  }
 
   function findDescriptor(
     collection: PluginCollection,
@@ -128,16 +182,18 @@
     target = { collectionId: collection.id, instanceId: instance?.id ?? null };
     draft = next;
     draftSnapshot = JSON.stringify(next);
-    errors = {};
+    validating = false;
     saveError = "";
+    serverFieldError = null;
   }
 
   function closeEditor(): void {
     target = null;
     draft = null;
     draftSnapshot = "";
-    errors = {};
+    validating = false;
     saveError = "";
+    serverFieldError = null;
   }
 
   /** Runs `action` now, or after the user confirms discarding unsaved changes. */
@@ -168,36 +224,44 @@
     guardUnsaved(() => openDraft(collection, instance, instance.plugin_type));
   }
 
+  function validateDraft(current: PluginInstanceDraft): {
+    errors: FormErrors;
+    config: Record<string, unknown> | null;
+  } {
+    const errors: FormErrors = {};
+    if (!current.name.trim()) {
+      errors.name = "Required";
+    }
+    const fields = targetDescriptor?.fields;
+    if (fields) {
+      Object.assign(
+        errors,
+        validateFormValues(fields, current.values, { keepEmptySecrets: targetInstance !== null }),
+      );
+      return { errors, config: formValuesToConfig(fields, current.values) };
+    }
+    const config = parseJsonObject(current.rawConfig);
+    if (!config) {
+      errors.config = "Must be a JSON object";
+    }
+    return { errors, config };
+  }
+
   async function save(): Promise<void> {
     if (!draft || !targetCollection || saving) {
       return;
     }
-    const nextErrors: FormErrors = {};
-    if (!draft.name.trim()) {
-      nextErrors.name = "Required";
-    }
-    let config: Record<string, unknown> | null = null;
-    const fields = targetDescriptor?.fields;
-    if (fields) {
-      Object.assign(
-        nextErrors,
-        validateFormValues(fields, draft.values, { keepEmptySecrets: targetInstance !== null }),
-      );
-      config = formValuesToConfig(fields, draft.values);
-    } else {
-      config = parseJsonObject(draft.rawConfig);
-      if (!config) {
-        nextErrors.config = "Must be a JSON object";
-      }
-    }
-    errors = nextErrors;
-    if (Object.keys(nextErrors).length > 0 || !config) {
+    validating = true;
+    const { errors: draftErrors, config } = validateDraft(draft);
+    if (Object.keys(draftErrors).length > 0 || !config) {
       return;
     }
 
     saving = true;
     saveError = "";
+    serverFieldError = null;
     const collection = targetCollection;
+    const submitted = draft;
     try {
       const saved = targetInstance
         ? await updatePluginInstance(collection.base_path, targetInstance.id, {
@@ -218,10 +282,23 @@
           ? instances.map((item) => (item.id === saved.id ? saved : item))
           : [...instances, saved],
       };
-      openDraft(collection, saved, saved.plugin_type);
+      closeEditor();
       void refreshInstances().catch(() => undefined);
     } catch (error) {
-      saveError = errorMessage(error);
+      const field = error instanceof PluginInstanceError ? error.field : undefined;
+      const key = serverErrorKey(submitted, field);
+      if (key) {
+        serverFieldError = {
+          key,
+          message:
+            key === "config"
+              ? `${field?.slice("config.".length)}: ${errorMessage(error)}`
+              : errorMessage(error),
+          rejected: fieldValue(submitted, key),
+        };
+      } else {
+        saveError = errorMessage(error);
+      }
     } finally {
       saving = false;
     }

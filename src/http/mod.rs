@@ -18,9 +18,11 @@ use resources::{
     auth::{self, session::SessionManager},
     docs,
     inbound::{self, InboundConnections},
+    namespace,
     outbound::{self, OutboundConnections},
     patoken, plugin_collections,
     plugin_instances::{self, PluginKind},
+    processor::{self, Processors},
     static_files, user, views, ws,
 };
 pub use response::{ApiResponse, ApiResponseEmpty, ApiResponseView, ApiResponseViewPage};
@@ -163,6 +165,12 @@ pub async fn run_http_server(
         crate::inbound::builtin_plugins(),
     )?);
 
+    let processor_manager = Arc::new(processor::service::ProcessorManager::new(
+        db.clone(),
+        var_manager.clone(),
+        crate::processor::builtin_plugins(),
+    )?);
+
     let outbound_manager = Arc::new(outbound::service::OutboundManager::new(
         db.clone(),
         var_manager.clone(),
@@ -172,6 +180,7 @@ pub async fn run_http_server(
     let app_state = Arc::new(AppState {
         outbound: outbound_manager.clone(),
         inbound: inbound_manager.clone(),
+        processors: processor_manager.clone(),
         views: view_manager,
         users: user_manager,
         patoken_manager,
@@ -184,7 +193,9 @@ pub async fn run_http_server(
     let app = ws::mount(app, app_state.clone());
     let app = views::mount(app, app_state.clone());
     let app = inbound::mount(app, app_state.clone());
+    let app = processor::mount(app, app_state.clone());
     let app = outbound::mount(app, app_state.clone());
+    let app = namespace::mount(app, app_state.clone());
     let app = plugin_collections::mount(app, app_state.clone());
     let app = auth::mount(app);
     let app = docs::mount(app);
@@ -203,6 +214,10 @@ pub async fn run_http_server(
         .restore()
         .await
         .map_err(|e| format!("Failed to restore inbound connections: {e}"))?;
+    processor_manager
+        .restore()
+        .await
+        .map_err(|e| format!("Failed to restore processors: {e}"))?;
     outbound_manager
         .restore()
         .await
@@ -211,6 +226,7 @@ pub async fn run_http_server(
     async fn shutdown_signal(
         vm: Arc<VariableManager>,
         inbound: Arc<inbound::service::InboundManager>,
+        processors: Arc<processor::service::ProcessorManager>,
         outbound: Arc<outbound::service::OutboundManager>,
     ) {
         #[cfg(unix)]
@@ -238,6 +254,7 @@ pub async fn run_http_server(
         }
         info!("Shutdown signal received; stopping plugins and flushing dirty cache");
         inbound.shutdown().await;
+        processors.shutdown().await;
         outbound.shutdown().await;
         vm.flush_dirty_now().await;
         info!("Cache flush complete; exiting");
@@ -251,6 +268,7 @@ pub async fn run_http_server(
             .with_graceful_shutdown(shutdown_signal(
                 shutdown_vm,
                 inbound_manager.clone(),
+                processor_manager.clone(),
                 outbound_manager.clone(),
             ))
             .await
@@ -260,6 +278,7 @@ pub async fn run_http_server(
             .with_graceful_shutdown(shutdown_signal(
                 shutdown_vm,
                 inbound_manager.clone(),
+                processor_manager.clone(),
                 outbound_manager.clone(),
             ))
             .await
@@ -267,6 +286,7 @@ pub async fn run_http_server(
     }
 
     inbound_manager.shutdown().await;
+    processor_manager.shutdown().await;
     outbound_manager.shutdown().await;
     var_manager.flush_dirty_now().await;
     Ok(())
@@ -279,6 +299,9 @@ async fn ensure_schema(db: &DatabaseConnection) -> Result<(), String> {
     plugin_instances::ensure_schema(db, InboundConnections::TABLE)
         .await
         .map_err(|e| format!("Failed to ensure inbound schema: {e}"))?;
+    plugin_instances::ensure_schema(db, Processors::TABLE)
+        .await
+        .map_err(|e| format!("Failed to ensure processors schema: {e}"))?;
     user::ensure_schema(db)
         .await
         .map_err(|e| format!("Failed to ensure users schema: {e}"))?;

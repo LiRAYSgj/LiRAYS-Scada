@@ -12,6 +12,7 @@ use crate::http::{ApiResponse, AppState, resources::auth::middleware::admin_only
 pub async fn list(State(state): State<Arc<AppState>>) -> Json<ApiResponse<Vec<PluginCollection>>> {
     Json(ApiResponse::success(vec![
         state.inbound.collection(),
+        state.processors.collection(),
         state.outbound.collection(),
     ]))
 }
