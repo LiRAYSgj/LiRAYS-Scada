@@ -13,6 +13,16 @@ import type {
 
 export const FALLBACK_THRESHOLD_COLOR = "#546a0e";
 
+/**
+ * Most levels a `thresholds` field keeps. More bands than this stop being
+ * readable in any widget. A widget can declare its own limit with the field's
+ * `maxItems` and pass the same number when reading the config.
+ */
+export const DEFAULT_MAX_THRESHOLDS = 10;
+
+/** Most characters of a threshold label in the editor. */
+export const THRESHOLD_LABEL_MAX_LENGTH = 32;
+
 function readColor(raw: unknown, fallback: string): string {
   return typeof raw === "string" && raw.trim().length > 0 ? raw : fallback;
 }
@@ -38,6 +48,7 @@ export function sortThresholdLevels(
 function fromLegacyRanges(
   raw: unknown[],
   fallback: WidgetConfigThresholds,
+  maxLevels: number,
 ): WidgetConfigThresholds {
   const levels: WidgetConfigThreshold[] = [];
   let defaultLevel: WidgetConfigThresholds["default"] | null = null;
@@ -58,16 +69,20 @@ function fromLegacyRanges(
   }
   return {
     default: defaultLevel ?? fallback.default,
-    levels: sortThresholdLevels(levels),
+    levels: sortThresholdLevels(levels).slice(0, maxLevels),
   };
 }
 
-/** Parses a stored config value (current or legacy format), sorted ascending. */
+/**
+ * Parses a stored config value (current or legacy format), sorted ascending.
+ * Levels past `maxLevels` are dropped.
+ */
 export function readThresholds(
   raw: unknown,
   fallback: WidgetConfigThresholds,
+  maxLevels: number = DEFAULT_MAX_THRESHOLDS,
 ): WidgetConfigThresholds {
-  const parsed = parseThresholds(raw, fallback);
+  const parsed = parseThresholds(raw, fallback, maxLevels);
   return { ...parsed, levels: sortThresholdLevels(parsed.levels) };
 }
 
@@ -78,9 +93,10 @@ export function readThresholds(
 export function parseThresholds(
   raw: unknown,
   fallback: WidgetConfigThresholds,
+  maxLevels: number = DEFAULT_MAX_THRESHOLDS,
 ): WidgetConfigThresholds {
   if (Array.isArray(raw)) {
-    return fromLegacyRanges(raw, fallback);
+    return fromLegacyRanges(raw, fallback, maxLevels);
   }
   if (!isRecord(raw)) {
     return fallback;
@@ -89,6 +105,9 @@ export function parseThresholds(
   const levels: WidgetConfigThreshold[] = [];
   if (Array.isArray(raw.levels)) {
     for (const entry of raw.levels) {
+      if (levels.length >= maxLevels) {
+        break;
+      }
       if (
         !isRecord(entry) ||
         typeof entry.value !== "number" ||

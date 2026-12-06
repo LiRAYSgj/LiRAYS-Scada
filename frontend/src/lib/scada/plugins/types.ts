@@ -61,6 +61,10 @@ export interface WidgetConfigFieldSchema {
   max?: number;
   step?: number;
   placeholder?: string;
+  /** `thresholds` fields: most levels the editor allows (default `DEFAULT_MAX_THRESHOLDS`). */
+  maxItems?: number;
+  /** `text` and `textarea` fields: most characters the editor allows. */
+  maxLength?: number;
 }
 
 export interface WidgetManifest {

@@ -13,6 +13,7 @@ import {
   toPercentInRange,
 } from "$lib/scada/plugins/internal-widgets/runtime/widget-runtime";
 import {
+  DEFAULT_MAX_THRESHOLDS,
   readThresholds,
   resolveThreshold,
   thresholdBands,
@@ -20,6 +21,9 @@ import {
 import type { WidgetConfigThresholds } from "$lib/scada/plugins/types";
 import template from "./gauge.widget.html?raw";
 import styles from "./gauge.widget.css?raw";
+
+/** Most thresholds the editor allows; change it here to build with a different limit. */
+const MAX_THRESHOLDS = DEFAULT_MAX_THRESHOLDS;
 
 const DEFAULT_THRESHOLDS: WidgetConfigThresholds = {
   default: { color: "#ef4444", label: "" },
@@ -126,6 +130,7 @@ export const gaugeWidget = declareInternalCustomElementWidget({
         key: "thresholds",
         label: "Scale Bands",
         type: "thresholds",
+        maxItems: MAX_THRESHOLDS,
         description:
           "Colors painted on the scale. Values <= a threshold use its color, values above the highest use the default. Without thresholds no bands are drawn.",
       },
@@ -154,6 +159,7 @@ export const gaugeWidget = declareInternalCustomElementWidget({
     const thresholds = readThresholds(
       data.widgetConfig?.thresholds,
       DEFAULT_THRESHOLDS,
+      MAX_THRESHOLDS,
     );
     const bandsHtml = buildBands(thresholds, range);
     // The value text follows the active band; without bands it keeps its color.

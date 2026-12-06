@@ -6,12 +6,16 @@ import {
   toNumeric,
 } from "$lib/scada/plugins/internal-widgets/runtime/widget-runtime";
 import {
+  DEFAULT_MAX_THRESHOLDS,
   readThresholds,
   resolveThreshold,
 } from "$lib/scada/plugins/thresholds";
 import type { WidgetConfigThresholds } from "$lib/scada/plugins/types";
 import template from "./alarm.widget.html?raw";
 import styles from "./alarm.widget.css?raw";
+
+/** Most thresholds the editor allows; change it here to build with a different limit. */
+const MAX_THRESHOLDS = DEFAULT_MAX_THRESHOLDS;
 
 const DEFAULT_THRESHOLDS: WidgetConfigThresholds = {
   default: { color: "#ef4444", label: "" },
@@ -89,6 +93,7 @@ export const alarmWidget = declareInternalCustomElementWidget({
         key: "thresholds",
         label: "Alarm Thresholds",
         type: "thresholds",
+        maxItems: MAX_THRESHOLDS,
         description:
           "Default color plus thresholds: values <= a threshold use its color, values above the highest use the default.",
       },
@@ -109,6 +114,7 @@ export const alarmWidget = declareInternalCustomElementWidget({
     const thresholds = readThresholds(
       data.widgetConfig?.thresholds,
       DEFAULT_THRESHOLDS,
+      MAX_THRESHOLDS,
     );
     const active = resolveThreshold(numeric, thresholds);
 

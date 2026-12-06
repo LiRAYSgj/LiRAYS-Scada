@@ -17,7 +17,9 @@
     WidgetConfigThresholds,
   } from "$lib/scada/plugins/types";
   import {
+    DEFAULT_MAX_THRESHOLDS,
     FALLBACK_THRESHOLD_COLOR,
+    THRESHOLD_LABEL_MAX_LENGTH,
     duplicateThresholdIndexes,
     nextThresholdValue,
     parseThresholds,
@@ -260,7 +262,15 @@
   function readThresholdsField(
     field: WidgetConfigFieldSchema,
   ): WidgetConfigThresholds {
-    return parseThresholds(getConfigValue(field), EMPTY_THRESHOLDS);
+    return parseThresholds(
+      getConfigValue(field),
+      EMPTY_THRESHOLDS,
+      maxThresholds(field),
+    );
+  }
+
+  function maxThresholds(field: WidgetConfigFieldSchema): number {
+    return field.maxItems ?? DEFAULT_MAX_THRESHOLDS;
   }
 
   function writeThresholdsField(
@@ -272,6 +282,7 @@
 
   function addThreshold(field: WidgetConfigFieldSchema): void {
     const current = readThresholdsField(field);
+    if (current.levels.length >= maxThresholds(field)) return;
     writeThresholdsField(field, {
       ...current,
       levels: sortThresholdLevels([
@@ -1011,6 +1022,16 @@
               <div class="mb-1 flex items-center justify-between">
                 <span class="font-medium text-foreground">{binding.label}</span>
                 <span class="text-[10px] uppercase text-muted-foreground">
+                  {#if binding.multiple && binding.maxItems}
+                    <span
+                      class={bindingTags.length >= binding.maxItems
+                        ? "text-destructive"
+                        : ""}
+                    >
+                      {bindingTags.length} / {binding.maxItems}
+                    </span>
+                    ·
+                  {/if}
                   {binding.access}
                 </span>
               </div>
@@ -1215,11 +1236,14 @@
                     : null}
                   <div class="space-y-2">
                     <div class="flex items-center justify-between">
-                      <p class="text-[10px] uppercase text-muted-foreground">Thresholds</p>
+                      <p class="text-[10px] uppercase text-muted-foreground">
+                        Thresholds · {thresholds.levels.length} / {maxThresholds(field)}
+                      </p>
                       <Button
                         variant="outline-accent"
                         label="Add"
                         class="h-7 px-2 text-[10px]"
+                        disabled={thresholds.levels.length >= maxThresholds(field)}
                         onclick={() => addThreshold(field)}
                       />
                     </div>
@@ -1288,6 +1312,7 @@
                         <Input
                           class="h-8 text-xs"
                           placeholder="Optional label"
+                          maxlength={THRESHOLD_LABEL_MAX_LENGTH}
                           value={level.label ?? ""}
                           oninput={(event) =>
                             updateThreshold(field, levelIndex, {
@@ -1327,6 +1352,7 @@
                       <Input
                         class="h-8 text-xs"
                         placeholder="Optional label"
+                        maxlength={THRESHOLD_LABEL_MAX_LENGTH}
                         value={thresholds.default.label ?? ""}
                         oninput={(event) =>
                           updateThresholdDefault(field, {
@@ -1339,6 +1365,7 @@
                   {#if field.type === "textarea"}
                     <Textarea
                       class="min-h-24 text-xs"
+                      maxlength={field.maxLength}
                       value={String(getConfigValue(field) ?? "")}
                       placeholder={field.placeholder ?? ""}
                       oninput={(event) =>
@@ -1350,6 +1377,7 @@
                   {:else}
                     <Input
                       class="h-8 text-xs"
+                      maxlength={field.maxLength}
                       value={String(getConfigValue(field) ?? "")}
                       placeholder={field.placeholder ?? ""}
                       oninput={(event) =>

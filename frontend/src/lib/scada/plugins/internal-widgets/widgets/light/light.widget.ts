@@ -88,12 +88,14 @@ export const lightWidget = declareInternalCustomElementWidget({
         label: "ON Label",
         type: "text",
         placeholder: "ON",
+        maxLength: 64,
       },
       {
         key: "offStateLabel",
         label: "OFF Label",
         type: "text",
         placeholder: "OFF",
+        maxLength: 64,
       },
     ],
     defaultConfig: {
