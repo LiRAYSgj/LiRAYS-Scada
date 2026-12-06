@@ -4,6 +4,7 @@
   import { Trash2 } from "lucide-svelte";
   import { Button } from "$lib/components/Button";
   import { Input } from "$lib/components/ui/input";
+  import TagsInputTag from "$lib/components/ui/tags-input/tags-input-tag.svelte";
   import { NumberField } from "$lib/components/ui/number-field";
   import { Textarea } from "$lib/components/ui/textarea";
   import * as Select from "$lib/components/ui/select";
@@ -17,7 +18,9 @@
     WidgetConfigThresholds,
   } from "$lib/scada/plugins/types";
   import {
+    DEFAULT_MAX_THRESHOLDS,
     FALLBACK_THRESHOLD_COLOR,
+    THRESHOLD_LABEL_MAX_LENGTH,
     duplicateThresholdIndexes,
     nextThresholdValue,
     parseThresholds,
@@ -260,7 +263,15 @@
   function readThresholdsField(
     field: WidgetConfigFieldSchema,
   ): WidgetConfigThresholds {
-    return parseThresholds(getConfigValue(field), EMPTY_THRESHOLDS);
+    return parseThresholds(
+      getConfigValue(field),
+      EMPTY_THRESHOLDS,
+      maxThresholds(field),
+    );
+  }
+
+  function maxThresholds(field: WidgetConfigFieldSchema): number {
+    return field.maxItems ?? DEFAULT_MAX_THRESHOLDS;
   }
 
   function writeThresholdsField(
@@ -272,6 +283,7 @@
 
   function addThreshold(field: WidgetConfigFieldSchema): void {
     const current = readThresholdsField(field);
+    if (current.levels.length >= maxThresholds(field)) return;
     writeThresholdsField(field, {
       ...current,
       levels: sortThresholdLevels([
@@ -1011,13 +1023,24 @@
               <div class="mb-1 flex items-center justify-between">
                 <span class="font-medium text-foreground">{binding.label}</span>
                 <span class="text-[10px] uppercase text-muted-foreground">
+                  {#if binding.multiple && binding.maxItems}
+                    <span
+                      class={bindingTags.length >= binding.maxItems
+                        ? "text-destructive"
+                        : ""}
+                    >
+                      {bindingTags.length} / {binding.maxItems}
+                    </span>
+                    ·
+                  {/if}
                   {binding.access}
                 </span>
               </div>
 
               {#if binding.multiple}
+                <!-- Same look as the variable lists in integrations. -->
                 <div
-                  class="min-h-[38px] rounded border border-dashed border-border/60 bg-muted/50 px-2 py-1"
+                  class="border-input bg-input/20 dark:bg-input/30 text-foreground flex min-h-8 w-full flex-wrap place-items-center gap-1 rounded-md border py-0.5 pr-1 pl-1"
                   role="group"
                   ondragover={(event) => {
                     event.preventDefault();
@@ -1027,33 +1050,23 @@
                   ondrop={(event) =>
                     onBindingDrop(event, selectedNodeId, binding.key)}
                 >
+                  {#each bindingTags as tag (tag.id)}
+                    <TagsInputTag
+                      value={tag.path || tag.name}
+                      disabled={false}
+                      active={false}
+                      onDelete={() =>
+                        onRemoveTagFromBinding(
+                          selectedNodeId,
+                          binding.key,
+                          tag.id,
+                        )}
+                    />
+                  {/each}
                   {#if bindingTags.length === 0}
-                    <span class="text-[10px] text-muted-foreground">
-                      Drop Variable(s) here
+                    <span class="px-2 text-xs/relaxed text-muted-foreground">
+                      Drop Variables here
                     </span>
-                  {:else}
-                    <div class="flex flex-wrap gap-1">
-                      {#each bindingTags as tag (tag.id)}
-                        <span
-                          class="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-foreground"
-                        >
-                          <span class="max-w-[160px] truncate">{tag.name}</span>
-                          <button
-                            type="button"
-                            class="text-[10px] text-destructive/85 opacity-90 hover:text-destructive"
-                            title="Remove binding"
-                            onclick={() =>
-                              onRemoveTagFromBinding(
-                                selectedNodeId,
-                                binding.key,
-                                tag.id,
-                              )}
-                          >
-                            ×
-                          </button>
-                        </span>
-                      {/each}
-                    </div>
                   {/if}
                 </div>
               {:else}
@@ -1215,11 +1228,14 @@
                     : null}
                   <div class="space-y-2">
                     <div class="flex items-center justify-between">
-                      <p class="text-[10px] uppercase text-muted-foreground">Thresholds</p>
+                      <p class="text-[10px] uppercase text-muted-foreground">
+                        Thresholds · {thresholds.levels.length} / {maxThresholds(field)}
+                      </p>
                       <Button
                         variant="outline-accent"
                         label="Add"
                         class="h-7 px-2 text-[10px]"
+                        disabled={thresholds.levels.length >= maxThresholds(field)}
                         onclick={() => addThreshold(field)}
                       />
                     </div>
@@ -1288,6 +1304,7 @@
                         <Input
                           class="h-8 text-xs"
                           placeholder="Optional label"
+                          maxlength={THRESHOLD_LABEL_MAX_LENGTH}
                           value={level.label ?? ""}
                           oninput={(event) =>
                             updateThreshold(field, levelIndex, {
@@ -1327,6 +1344,7 @@
                       <Input
                         class="h-8 text-xs"
                         placeholder="Optional label"
+                        maxlength={THRESHOLD_LABEL_MAX_LENGTH}
                         value={thresholds.default.label ?? ""}
                         oninput={(event) =>
                           updateThresholdDefault(field, {
@@ -1339,6 +1357,7 @@
                   {#if field.type === "textarea"}
                     <Textarea
                       class="min-h-24 text-xs"
+                      maxlength={field.maxLength}
                       value={String(getConfigValue(field) ?? "")}
                       placeholder={field.placeholder ?? ""}
                       oninput={(event) =>
@@ -1350,6 +1369,7 @@
                   {:else}
                     <Input
                       class="h-8 text-xs"
+                      maxlength={field.maxLength}
                       value={String(getConfigValue(field) ?? "")}
                       placeholder={field.placeholder ?? ""}
                       oninput={(event) =>

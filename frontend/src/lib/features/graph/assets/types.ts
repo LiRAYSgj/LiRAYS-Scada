@@ -22,7 +22,17 @@ export enum PlantAssetKind {
   RECTANGLE = "rectangle",
   MARKDOWN = "markdown",
   LEVEL_INDICATOR = "level_indicator",
+  TREND = "trend",
 }
+
+/**
+ * Live value of one binding: a scalar for a single tag, or one entry per bound
+ * tag (in binding order, `undefined` until that tag has a value) for multiple.
+ */
+export type BindingLiveValue =
+  | TagScalarValue
+  | (TagScalarValue | undefined)[]
+  | undefined;
 
 export type WidgetBindingAccess = "read" | "write" | "readwrite";
 export type WidgetInteractionEventName = "click" | "doubleClick" | "rightClick";
@@ -107,6 +117,8 @@ export interface WidgetBindingSchema {
   dataTypes?: WidgetVarDataType[];
   required?: boolean;
   multiple?: boolean;
+  /** With `multiple`: most variables the binding accepts. Unlimited when unset. */
+  maxItems?: number;
 }
 
 export interface BoundWidgetTag extends Pick<
@@ -129,7 +141,7 @@ export interface PlantAssetNodeData extends Record<string, unknown> {
   graphReadOnly?: boolean;
   primaryBindingKey?: string;
   bindings?: Record<string, BoundWidgetTag[]>;
-  liveValues?: Record<string, TagScalarValue | TagScalarValue[] | undefined>;
+  liveValues?: Record<string, BindingLiveValue>;
   sourceNode: Pick<
     TreeNode,
     | "id"

@@ -17,6 +17,7 @@ import { thermometerWidget } from "./thermometer/thermometer.widget";
 import { typedInputWidget } from "./typed-input/typed-input.widget";
 import { valveWidget } from "./valve/valve.widget";
 import { markdownWidget } from "./markdown/markdown.widget";
+import { trendWidget } from "./trend/trend.widget";
 
 export const internalWidgetDeclarations: InternalWidgetDeclaration[] = [
   pushButtonWidget,
@@ -37,4 +38,5 @@ export const internalWidgetDeclarations: InternalWidgetDeclaration[] = [
   levelIndicatorWidget,
   rectangleWidget,
   markdownWidget,
+  trendWidget,
 ];

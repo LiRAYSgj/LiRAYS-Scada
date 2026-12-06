@@ -10,6 +10,30 @@
     Segoe UI,
     Roboto,
     sans-serif;
+
+  /*
+   * Shared text sizes. They grow with the widget's smaller side
+   * (--widget-min-size, set by the runtime) between a readable minimum and a
+   * maximum, so text looks alike across widgets of the same size.
+   *   value:   the main reading (gauge, thermometer, level, single trend)
+   *   label:   titles, legends, state words such as ON / OFF
+   *   caption: scales, axes, units, min / max
+   */
+  --widget-font-value: clamp(
+    16px,
+    calc(var(--widget-min-size, 160px) * 0.14),
+    32px
+  );
+  --widget-font-label: clamp(
+    12px,
+    calc(var(--widget-min-size, 160px) * 0.08),
+    16px
+  );
+  --widget-font-caption: clamp(
+    11px,
+    calc(var(--widget-min-size, 160px) * 0.065),
+    13px
+  );
 }
 
 .wrap {
@@ -45,7 +69,7 @@
   justify-content: flex-start;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--widget-font-label);
 }
 
 .title {

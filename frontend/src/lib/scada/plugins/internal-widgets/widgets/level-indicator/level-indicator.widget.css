@@ -296,16 +296,16 @@
 
 .level-max {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--widget-font-caption);
 }
 
 .level-value {
   color: var(--text-primary);
-  font-size: 20px;
+  font-size: var(--widget-font-value);
   font-weight: 700;
 }
 
 .level-min {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--widget-font-caption);
 }

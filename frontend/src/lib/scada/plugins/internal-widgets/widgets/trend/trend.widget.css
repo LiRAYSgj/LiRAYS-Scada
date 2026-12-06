@@ -1,0 +1,95 @@
+.trend {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--widget-font-label);
+}
+
+.trend-swatch {
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.trend-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* Axis labels, read by the canvas. */
+  font-size: var(--widget-font-caption);
+}
+
+/* In a running view, a finger on the chart moves the tooltip instead of
+   scrolling; the editor keeps its own touch gestures. */
+.trend-plot.is-runtime {
+  touch-action: none;
+}
+
+.trend-plot canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.trend-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--widget-font-label);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.trend-empty[hidden] {
+  display: none;
+}
+
+.trend-tip {
+  position: absolute;
+  font-size: var(--widget-font-label);
+  z-index: 3;
+  pointer-events: none;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  background: var(--bg-muted, #111);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.trend-tip[hidden] {
+  display: none;
+}
+
+.trend-tip-time {
+  font-size: var(--widget-font-caption);
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.trend-tip-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.trend-tip-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+  color: var(--text-muted);
+}
+
+.trend-tip-row b {
+  font-weight: 600;
+}

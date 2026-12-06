@@ -1,6 +1,6 @@
 import type { Node } from "@xyflow/svelte";
 import type { TagScalarValue } from "$lib/core/ws/types";
-import type { PlantAssetNodeData } from "./assets/types";
+import type { BindingLiveValue, PlantAssetNodeData } from "./assets/types";
 
 export interface GraphLiveDependencyIndex {
   tagToNodeIndexes: Map<string, number[]>;
@@ -9,9 +9,8 @@ export interface GraphLiveDependencyIndex {
 function getBindingValuesForNode(
   data: PlantAssetNodeData,
   values: Record<string, TagScalarValue>,
-): Record<string, TagScalarValue | TagScalarValue[] | undefined> {
-  const result: Record<string, TagScalarValue | TagScalarValue[] | undefined> =
-    {};
+): Record<string, BindingLiveValue> {
+  const result: Record<string, BindingLiveValue> = {};
 
   for (const [bindingKey, tags] of Object.entries(data.bindings ?? {})) {
     const tagIds = tags
@@ -26,17 +25,17 @@ function getBindingValuesForNode(
       result[bindingKey] = values[tagIds[0]];
       continue;
     }
-    result[bindingKey] = tagIds
-      .map((id) => values[id])
-      .filter((v): v is TagScalarValue => v !== undefined);
+    // Keep one slot per tag (undefined until it has a value) so index i
+    // always belongs to the i-th bound tag.
+    result[bindingKey] = tagIds.map((id) => values[id]);
   }
 
   return result;
 }
 
 function isSameArray(
-  a: TagScalarValue[] | undefined,
-  b: TagScalarValue[] | undefined,
+  a: (TagScalarValue | undefined)[] | undefined,
+  b: (TagScalarValue | undefined)[] | undefined,
 ): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
@@ -48,8 +47,8 @@ function isSameArray(
 }
 
 function isSameBindingValues(
-  a: Record<string, TagScalarValue | TagScalarValue[] | undefined> | undefined,
-  b: Record<string, TagScalarValue | TagScalarValue[] | undefined>,
+  a: Record<string, BindingLiveValue> | undefined,
+  b: Record<string, BindingLiveValue>,
 ): boolean {
   const aKeys = Object.keys(a ?? {});
   const bKeys = Object.keys(b);
@@ -75,7 +74,7 @@ function isSameBindingValues(
 
 function pickPrimaryLiveValue(
   data: PlantAssetNodeData,
-  bindingValues: Record<string, TagScalarValue | TagScalarValue[] | undefined>,
+  bindingValues: Record<string, BindingLiveValue>,
 ): TagScalarValue | undefined {
   const key = data.primaryBindingKey;
   if (!key) return undefined;

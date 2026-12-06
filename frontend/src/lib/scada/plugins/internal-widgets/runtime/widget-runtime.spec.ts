@@ -3,6 +3,8 @@ import type { PlantAssetNodeData } from "$lib/features/graph/assets/types";
 import {
   formatTagValue,
   getBindingNumericRange,
+  getBindingTags,
+  getBindingValues,
   resolveNumericRange,
   toPercentInRange,
   toSignedRatioInRange,
@@ -189,5 +191,33 @@ describe("formatTagValue", () => {
     expect(
       formatTagValue(widget("VAR_DATA_TYPE_FLOAT"), "value", undefined),
     ).toBe("--");
+  });
+});
+
+describe("multiple binding helpers", () => {
+  const tag = (id: string) => ({
+    id,
+    name: id,
+    path: `/${id}`,
+    kind: "tag" as const,
+  });
+  const data = {
+    assetKind: "trend",
+    title: "Trend",
+    sourceNode: tag("a"),
+    bindings: {
+      values: [tag("a"), tag("b"), { ...tag("f"), kind: "folder" as const }],
+    },
+    liveValues: { values: [1, undefined], single: 7 },
+  } as unknown as PlantAssetNodeData;
+
+  it("returns the values of every bound variable, in order", () => {
+    expect(getBindingValues(data, "values")).toEqual([1, undefined]);
+    expect(getBindingValues(data, "single")).toEqual([7]);
+    expect(getBindingValues(data, "missing")).toEqual([]);
+  });
+
+  it("returns only variable tags, in binding order", () => {
+    expect(getBindingTags(data, "values").map((t) => t.id)).toEqual(["a", "b"]);
   });
 });

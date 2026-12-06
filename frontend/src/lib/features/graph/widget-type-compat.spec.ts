@@ -3,6 +3,7 @@ import type { TreeNode } from "$lib/features/tree/types";
 import type { GraphAssetDefinition } from "./assets/types";
 import {
   acceptsPrimaryBindingType,
+  checkBindingAdd,
   filterAssetDefinitionsByPrimaryType,
   isNodeCompatibleWithBinding,
   normalizeVarDataType,
@@ -166,5 +167,36 @@ describe("primary binding filtering", () => {
         tagNode("VAR_DATA_TYPE_FLOAT"),
       ),
     ).toBe(false);
+  });
+});
+
+describe("checkBindingAdd", () => {
+  const tag = (id: string) => ({ ...tagNode("VAR_DATA_TYPE_FLOAT"), id });
+  const multi = {
+    key: "values",
+    label: "Variables",
+    access: "read" as const,
+    multiple: true,
+    maxItems: 2,
+  };
+
+  it("always accepts on a single binding", () => {
+    const single = { ...multi, multiple: false };
+    expect(checkBindingAdd(single, [tag("a"), tag("b")], "a")).toBe("ok");
+  });
+
+  it("rejects a tag already in a multiple binding", () => {
+    expect(checkBindingAdd(multi, [tag("a")], "a")).toBe("duplicate");
+  });
+
+  it("rejects tags past maxItems", () => {
+    expect(checkBindingAdd(multi, [tag("a")], "b")).toBe("ok");
+    expect(checkBindingAdd(multi, [tag("a"), tag("b")], "c")).toBe("full");
+  });
+
+  it("is unlimited without maxItems", () => {
+    const open = { ...multi, maxItems: undefined };
+    const current = Array.from({ length: 50 }, (_, i) => tag(String(i)));
+    expect(checkBindingAdd(open, current, "x")).toBe("ok");
   });
 });

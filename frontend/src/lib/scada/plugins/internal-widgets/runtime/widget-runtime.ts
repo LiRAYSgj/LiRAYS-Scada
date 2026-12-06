@@ -39,13 +39,34 @@ export interface WidgetBindContext {
   };
 }
 
+/** Where a mounted widget draws: the shell's body, kept across data updates. */
+export interface WidgetMountContext {
+  root: ShadowRoot;
+  host: HTMLElement;
+  body: HTMLElement;
+}
+
+/** A widget that owns its DOM between updates (see `InternalCustomElementWidgetSpec.mount`). */
+export interface MountedWidget {
+  /** Called with every new node data, including the first one after `mount`. */
+  update(data: PlantAssetNodeData): void;
+  /** Called when the element leaves the page. Stop timers and animation here. */
+  destroy(): void;
+}
+
+/**
+ * A widget declares either `render` (stateless: the body HTML is rebuilt on
+ * every data change) or `mount` (stateful: the shell is rendered once and the
+ * widget keeps its own DOM, such as a canvas, and state across updates).
+ */
 export interface InternalCustomElementWidgetSpec {
   manifest: WidgetManifest;
   tagName: string;
   styles?: string;
   interactionSourceSelector?: string;
-  render(data: PlantAssetNodeData): WidgetViewModel;
+  render?(data: PlantAssetNodeData): WidgetViewModel;
   bind?(context: WidgetBindContext): void;
+  mount?(context: WidgetMountContext): MountedWidget;
 }
 
 export function declareInternalCustomElementWidget(
@@ -74,6 +95,8 @@ function defineWidgetElement(spec: InternalCustomElementWidgetSpec): void {
     private resizeObserver: ResizeObserver | null = null;
     private autoscaleRaf: number | null = null;
     private readonly interactionSourceSelector = spec.interactionSourceSelector;
+    private mounted: MountedWidget | null = null;
+    private mountedTitle: string | null = null;
     private readonly isInputWidget = Boolean(
       spec.manifest.capabilities?.inputWidget,
     );
@@ -158,6 +181,37 @@ function defineWidgetElement(spec: InternalCustomElementWidgetSpec): void {
       }
       this.cleanupBindings();
       this.clearTimers();
+      this.unmountWidget();
+    }
+
+    private unmountWidget(): void {
+      this.mounted?.destroy();
+      this.mounted = null;
+      this.mountedTitle = null;
+    }
+
+    /** `mount` widgets: render the shell once, then only forward data. */
+    private renderMounted(mount: NonNullable<typeof spec.mount>): void {
+      const data = this.data!;
+      const title = data.title ?? "Widget";
+      if (!this.mounted) {
+        this.root.innerHTML = renderWidgetShell({
+          data,
+          bodyHtml: "",
+          widgetStyles: spec.styles,
+          showTitle: spec.manifest.capabilities?.showTitle !== false,
+          overlayTitle: Boolean(spec.manifest.capabilities?.titleOverlaysBody),
+        });
+        const body = this.root.querySelector<HTMLElement>(".body");
+        if (!body) return;
+        this.mounted = mount({ root: this.root, host: this, body });
+        this.mountedTitle = title;
+      } else if (title !== this.mountedTitle) {
+        const titleElement = this.root.querySelector(".title");
+        if (titleElement) titleElement.textContent = title;
+        this.mountedTitle = title;
+      }
+      this.mounted.update(data);
     }
 
     set widgetData(value: PlantAssetNodeData) {
@@ -181,7 +235,13 @@ function defineWidgetElement(spec: InternalCustomElementWidgetSpec): void {
         "data-input-widget",
         this.isInputWidget ? "true" : "false",
       );
+      if (spec.mount) {
+        this.renderMounted(spec.mount);
+        return;
+      }
+
       this.cleanupBindings();
+      if (!spec.render) return;
 
       const view = spec.render(this.data);
       this.root.innerHTML = renderWidgetShell({
@@ -551,6 +611,24 @@ export function getBindingValue(
   const value = data.liveValues?.[key];
   if (Array.isArray(value)) return value[0];
   return value as TagScalarValue | undefined;
+}
+
+/** Values of every variable bound to `key`, in binding order (multiple bindings). */
+export function getBindingValues(
+  data: PlantAssetNodeData,
+  key: string,
+): (TagScalarValue | undefined)[] {
+  const value = data.liveValues?.[key];
+  if (Array.isArray(value)) return value;
+  return value === undefined ? [] : [value];
+}
+
+/** Variables bound to `key`, in binding order (multiple bindings). */
+export function getBindingTags(
+  data: PlantAssetNodeData,
+  key: string,
+): BoundWidgetTag[] {
+  return (data.bindings?.[key] ?? []).filter((tag) => tag.kind === "tag");
 }
 
 /**

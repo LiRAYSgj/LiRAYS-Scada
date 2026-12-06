@@ -68,6 +68,7 @@ export const markdownWidget = declareInternalCustomElementWidget({
         key: "content",
         label: "Content",
         type: "textarea",
+        maxLength: 10000,
         placeholder: "# Title\\nWrite markdown content...",
       },
     ],

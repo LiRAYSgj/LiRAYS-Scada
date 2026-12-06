@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_MAX_THRESHOLDS,
   duplicateThresholdIndexes,
   nextThresholdValue,
+  parseThresholds,
   readThresholds,
   resolveThreshold,
   thresholdBands,
@@ -149,5 +151,40 @@ describe("thresholdBands", () => {
     expect(
       thresholdBands({ ...config, levels: [] }, { min: 0, max: 100 }),
     ).toEqual([]);
+  });
+});
+
+describe("threshold limit", () => {
+  const many = (count: number) => ({
+    default: { color: "#ef4444" },
+    levels: Array.from({ length: count }, (_, i) => ({
+      value: i,
+      color: "#3b82f6",
+    })),
+  });
+
+  it("keeps at most DEFAULT_MAX_THRESHOLDS levels", () => {
+    expect(readThresholds(many(25), fallback).levels).toHaveLength(
+      DEFAULT_MAX_THRESHOLDS,
+    );
+    expect(parseThresholds(many(25), fallback).levels).toHaveLength(
+      DEFAULT_MAX_THRESHOLDS,
+    );
+  });
+
+  it("honors a widget-specific limit", () => {
+    expect(
+      readThresholds(many(25), fallback, 3).levels.map((l) => l.value),
+    ).toEqual([0, 1, 2]);
+  });
+
+  it("limits the legacy range format too", () => {
+    const legacy = Array.from({ length: 15 }, (_, i) => ({
+      max: i,
+      color: "#3b82f6",
+    }));
+    expect(readThresholds(legacy, fallback).levels).toHaveLength(
+      DEFAULT_MAX_THRESHOLDS,
+    );
   });
 });

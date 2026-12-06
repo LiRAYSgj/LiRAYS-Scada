@@ -205,3 +205,24 @@ describe("normalizePipeEdges", () => {
     expect(result.edges).toEqual([]);
   });
 });
+
+describe("applyLiveValuesToGraphNodes with a multiple binding", () => {
+  it("keeps one entry per bound tag, in order, even before every tag has a value", () => {
+    const tag = (id: string) => ({
+      id,
+      kind: "tag" as const,
+      name: id,
+      path: id,
+    });
+    const nodes = [
+      makeNode("trend", {
+        primaryBindingKey: "values",
+        bindings: { values: [tag("a"), tag("b"), tag("c")] },
+      }),
+    ];
+    const result = applyLiveValuesToGraphNodes(nodes, { a: 1, c: 3 });
+    const data = result.nodes[0].data as PlantAssetNodeData;
+    expect(data.liveValues?.values).toEqual([1, undefined, 3]);
+    expect(data.liveValue).toBe(1);
+  });
+});

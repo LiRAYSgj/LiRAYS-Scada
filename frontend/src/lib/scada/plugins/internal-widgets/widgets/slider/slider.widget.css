@@ -6,7 +6,7 @@
 .slider-scale {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: var(--widget-font-caption);
   color: var(--text-muted);
 }
 

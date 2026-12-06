@@ -96,6 +96,7 @@
   import {
     acceptsPrimaryBindingType,
     filterAssetDefinitionsByPrimaryType,
+    checkBindingAdd,
     isNodeCompatibleWithBinding,
   } from "$lib/features/graph/widget-type-compat";
   import {
@@ -1675,13 +1676,16 @@
 
       const currentBindings = { ...(current.bindings ?? {}) };
       const prev = [...(currentBindings[bindingKey] ?? [])];
-      const alreadyAdded = prev.some((tag) => tag.id === tagNode.id);
+      const addCheck = checkBindingAdd(schema, prev, tagNode.id);
+      if (addCheck === "duplicate") return current;
+      if (addCheck === "full") {
+        snackbarStore.warning(
+          `"${schema.label}" accepts at most ${schema.maxItems} variables.`,
+        );
+        return current;
+      }
       const nextTag = toBoundWidgetTag(tagNode);
-      const next = schema.multiple
-        ? alreadyAdded
-          ? prev
-          : [...prev, nextTag]
-        : [nextTag];
+      const next = schema.multiple ? [...prev, nextTag] : [nextTag];
 
       currentBindings[bindingKey] = next;
       const nextPrimary = current.primaryBindingKey ?? schema.key;

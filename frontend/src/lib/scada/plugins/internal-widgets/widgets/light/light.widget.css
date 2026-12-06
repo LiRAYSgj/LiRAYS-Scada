@@ -42,8 +42,10 @@
 }
 
 .light-label {
-  font-size: clamp(10px, calc(var(--widget-min-size, 160px) * 0.075), 20px);
-  color: var(--text-muted);
+  /* The state word is what an operator reads here, so it uses the value size. */
+  font-size: var(--widget-font-value);
+  font-weight: 700;
+  color: var(--text-primary);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   text-align: center;
