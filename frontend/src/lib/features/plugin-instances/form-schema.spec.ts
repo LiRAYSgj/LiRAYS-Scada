@@ -126,7 +126,7 @@ const triggerGroup = (
   ],
 });
 
-const processorFields: FormField[] = [
+const transformFields: FormField[] = [
   {
     key: "inputs",
     label: "Inputs",
@@ -344,10 +344,10 @@ describe("plugin form schema", () => {
   });
 
   it("shows trigger intervals only while enabled and enforces their minimum", () => {
-    const values = createFormValues(processorFields);
+    const values = createFormValues(transformFields);
     (values.inputs as Record<string, unknown>).values = ["/a", "/b"];
     (values.outputs as Record<string, unknown>).result = "/avg";
-    expect(formValuesToConfig(processorFields, values)).toEqual({
+    expect(formValuesToConfig(transformFields, values)).toEqual({
       inputs: { values: ["/a", "/b"] },
       outputs: { result: "/avg" },
       params: {},
@@ -360,7 +360,7 @@ describe("plugin form schema", () => {
     const trigger = values.trigger as Record<string, Record<string, unknown>>;
     trigger.on_change.min_interval_ms = 50;
     trigger.periodic.interval_ms = 20;
-    expect(validateFormValues(processorFields, values)).toEqual({
+    expect(validateFormValues(transformFields, values)).toEqual({
       "trigger.on_change.min_interval_ms": "Must be at least 100",
     });
   });

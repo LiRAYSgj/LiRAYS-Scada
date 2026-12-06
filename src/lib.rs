@@ -5,7 +5,7 @@ pub mod inbound;
 pub mod liraysctl;
 pub mod outbound;
 pub mod plugin_form;
-pub mod processor;
 pub mod rtdata;
 pub mod settings;
 pub mod tls;
+pub mod transform;

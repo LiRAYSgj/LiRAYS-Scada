@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Context, Outputs, PortValue, Processor, ProcessorPlugin, Typed, parse_params};
+use super::{Context, Outputs, PortValue, Transform, TransformPlugin, Typed, parse_params};
 use crate::plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor, VariableType};
 
 pub struct ThresholdPlugin;
@@ -20,7 +20,7 @@ struct Threshold {
     state: Option<bool>,
 }
 
-impl ProcessorPlugin for ThresholdPlugin {
+impl TransformPlugin for ThresholdPlugin {
     fn kind(&self) -> &'static str {
         "threshold"
     }
@@ -59,9 +59,10 @@ impl ProcessorPlugin for ThresholdPlugin {
                 .description("The output turns off at threshold minus hysteresis or below."),
             ],
         )
+        .with_summary("{inputs.input} → {outputs.output}")
     }
 
-    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Processor>, ConfigError> {
+    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Transform>, ConfigError> {
         let params: Params = parse_params(params)?;
         if !params.threshold.is_finite() {
             return Err(ConfigError::at("threshold", "Must be a finite number"));
@@ -79,7 +80,7 @@ impl ProcessorPlugin for ThresholdPlugin {
     }
 }
 
-impl Processor for Threshold {
+impl Transform for Threshold {
     fn compute(&mut self, context: &Context) -> Result<Outputs, String> {
         let Some(input) = context.number("input") else {
             return Ok(vec![]);
@@ -114,7 +115,7 @@ mod tests {
 
     #[test]
     fn hysteresis_keeps_the_state_inside_the_band() {
-        let mut processor = ThresholdPlugin
+        let mut transform = ThresholdPlugin
             .create("test", &json!({"threshold": 10, "hysteresis": 2}))
             .unwrap();
         let mut step = |input: f64| {
@@ -122,7 +123,7 @@ mod tests {
                 inputs: HashMap::from([("input", PortValue::One(Some(Typed::FloatValue(input))))]),
                 dt: None,
             };
-            match processor.compute(&context).unwrap().as_slice() {
+            match transform.compute(&context).unwrap().as_slice() {
                 [("output", PortValue::One(Some(Typed::BooleanValue(on))))] => *on,
                 other => panic!("unexpected output {other:?}"),
             }
@@ -136,14 +137,14 @@ mod tests {
 
     #[test]
     fn missing_input_writes_nothing_and_negative_hysteresis_is_rejected() {
-        let mut processor = ThresholdPlugin
+        let mut transform = ThresholdPlugin
             .create("test", &json!({"threshold": 1}))
             .unwrap();
         let context = Context {
             inputs: HashMap::from([("input", PortValue::One(None))]),
             dt: None,
         };
-        assert!(processor.compute(&context).unwrap().is_empty());
+        assert!(transform.compute(&context).unwrap().is_empty());
         assert!(
             ThresholdPlugin
                 .create("test", &json!({"threshold": 1, "hysteresis": -1}))

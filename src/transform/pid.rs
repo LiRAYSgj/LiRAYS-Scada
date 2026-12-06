@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Context, Outputs, PortValue, Processor, ProcessorPlugin, Triggers, Typed, parse_params,
+    Context, Outputs, PortValue, Transform, TransformPlugin, Triggers, Typed, parse_params,
 };
 use crate::plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor, VariableType};
 
@@ -28,7 +28,7 @@ struct Pid {
     last_pv: Option<f64>,
 }
 
-impl ProcessorPlugin for PidPlugin {
+impl TransformPlugin for PidPlugin {
     fn kind(&self) -> &'static str {
         "pid"
     }
@@ -71,6 +71,7 @@ impl ProcessorPlugin for PidPlugin {
                 gain("out_max", "Output maximum", 100.0),
             ],
         )
+        .with_summary("{inputs.pv} → {outputs.out}")
     }
 
     fn triggers(&self) -> Triggers {
@@ -80,7 +81,7 @@ impl ProcessorPlugin for PidPlugin {
         }
     }
 
-    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Processor>, ConfigError> {
+    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Transform>, ConfigError> {
         let params: Params = parse_params(params)?;
         let values = [
             ("kp", params.kp),
@@ -106,7 +107,7 @@ impl ProcessorPlugin for PidPlugin {
     }
 }
 
-impl Processor for Pid {
+impl Transform for Pid {
     fn compute(&mut self, context: &Context) -> Result<Outputs, String> {
         let (Some(pv), Some(sp)) = (context.number("pv"), context.number("sp")) else {
             return Err("Process variable and setpoint need numeric values".into());
@@ -156,7 +157,7 @@ mod tests {
     use super::*;
     use std::{collections::HashMap, time::Duration};
 
-    fn step(processor: &mut Box<dyn Processor>, pv: f64, sp: f64, dt: Option<f64>) -> f64 {
+    fn step(transform: &mut Box<dyn Transform>, pv: f64, sp: f64, dt: Option<f64>) -> f64 {
         let context = Context {
             inputs: HashMap::from([
                 ("pv", PortValue::One(Some(Typed::FloatValue(pv)))),
@@ -164,13 +165,13 @@ mod tests {
             ]),
             dt: dt.map(Duration::from_secs_f64),
         };
-        match processor.compute(&context).unwrap().as_slice() {
+        match transform.compute(&context).unwrap().as_slice() {
             [("out", PortValue::One(Some(Typed::FloatValue(out))))] => *out,
             other => panic!("unexpected output {other:?}"),
         }
     }
 
-    fn pid(params: Value) -> Box<dyn Processor> {
+    fn pid(params: Value) -> Box<dyn Transform> {
         PidPlugin.create("test", &params).unwrap()
     }
 

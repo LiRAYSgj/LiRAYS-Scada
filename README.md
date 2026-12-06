@@ -28,7 +28,7 @@ with links to the source and suggested reading paths.
 
 ## Database
 
-Users, access tokens, views, inbound and outbound connections, and processors are stored in a relational
+Users, access tokens, views, inbound and outbound connections, and transforms are stored in a relational
 database. By default it is the embedded SQLite file `{data_dir}/static.db`, so a
 single binary runs without external services. Larger deployments can point the
 `database` settings section at PostgreSQL, MySQL, or MariaDB instead:
@@ -228,7 +228,7 @@ Values are collected while a publish is in progress and only the latest value of
 each variable is kept, so a slow destination delays values without unbounded
 memory. A failed publish sets `status.state` to `error` with `status.last_error`,
 keeps the instance running, and retries the unsent values with a backoff of up to
-30 seconds. On shutdown, inbound connections stop first, then processors, and outbound
+30 seconds. On shutdown, inbound connections stop first, then transforms, and outbound
 connections get one last short attempt to publish pending values.
 
 `target` belongs to the plugin. The `udp` plugin sends JSON datagrams of at most
@@ -249,10 +249,12 @@ The engine handles variable selection, read mode, batching, and retries, and run
 at most one publish per instance at a time. Register factories in
 `builtin_plugins()`. Build with `--no-default-features` to omit the `udp` example.
 
-## Processors
+## Transforms
 
-Processors compute values from namespace variables and write the results to other
-variables, for example scaling a raw signal or averaging several sensors. Four
+Transforms compute values from namespace variables and write the results to other
+variables, for example scaling a raw signal or averaging several sensors. They were
+called processors before; on startup an existing `processors` table is renamed to
+`transforms` unless `transforms` already exists, so saved instances are kept. Four
 built-in plugins ship, each behind a Cargo feature of the same name, all on by
 default:
 
@@ -266,10 +268,10 @@ default:
   the time between runs.
 
 To ship only some of them, build with `--no-default-features` and list the ones to
-keep, for example `--features simulator,udp,pid`. Without any, the processor engine
+keep, for example `--features simulator,udp,pid`. Without any, the transform engine
 and its routes remain, with no plugins to choose from.
 
-Use `POST /api/processors` with:
+Use `POST /api/transforms` with:
 
 ```json
 {
@@ -295,30 +297,30 @@ Use `POST /api/processors` with:
   both intervals are at least 100 ms. On change, value changes of the inputs
   inside `min_interval_ms` cause one run at the end of the window with the latest
   values, so the last change is never lost. The periodic timer is independent of
-  changes. An on-change processor also runs once when it starts.
+  changes. An on-change transform also runs once when it starts.
 
 Each run reads the current input values; events only trigger runs. Missing
 variables or values reach the plugin as `None`, and the plugin decides what to do.
 Outputs are written as one batch through the same path as inbound values: missing
 output variables, and their folders, are created with the port's type (`float`,
 `integer` or `boolean`) on the first write, and created again if deleted while the
-processor runs. A failed computation writes nothing; it and write errors (for
+transform runs. A failed computation writes nothing; it and write errors (for
 example an output path that is a folder) set `status.state` to `error` with
-`status.last_error`, and the processor keeps running and recovers on a later run.
+`status.last_error`, and the transform keeps running and recovers on a later run.
 
-Saving a processor whose outputs feed its own inputs, directly or through other
-saved processors, is rejected with the cycle, for example
-`Processor cycle: A -> B -> A`. The check runs under the same lock as every save,
+Saving a transform whose outputs feed its own inputs, directly or through other
+saved transforms, is rejected with the cycle, for example
+`Transform cycle: A -> B -> A`. The check runs under the same lock as every save,
 so concurrent saves cannot form a cycle together. Several writers to one variable
-(processors, inbound connections, or the HMI) are allowed; the last write wins.
+(transforms, inbound connections, or the HMI) are allowed; the last write wins.
 
-The endpoints mirror the inbound ones (`/api/processors`, `/api/processors/plugins`,
-`/api/processors/{id}`).
+The endpoints mirror the inbound ones (`/api/transforms`, `/api/transforms/plugins`,
+`/api/transforms/{id}`).
 
-The plugin contract is in `src/processor/mod.rs`: implement `ProcessorPlugin` to
+The plugin contract is in `src/transform/mod.rs`: implement `TransformPlugin` to
 declare the input and output ports as `tag`/`tag_list` form fields (each output
 accepting exactly one variable type), the `params` form, and the supported
-triggers, and to create a `Processor` whose synchronous `compute` turns a `Context`
+triggers, and to create a `Transform` whose synchronous `compute` turns a `Context`
 (port values and `dt`) into outputs. `reset` clears internal state; the engine
 calls it after a failed computation. Register factories in `builtin_plugins()`.
 
@@ -329,7 +331,7 @@ paths of the variables below a folder, at any depth, optionally filtered by type
 
 The UI manages instances under **Integrations** without plugin-specific code.
 Each plugin declares its form next to its configuration struct by overriding
-`descriptor()` on `InboundPlugin`, `OutboundPlugin` or `ProcessorPlugin`, built from the types in
+`descriptor()` on `InboundPlugin`, `OutboundPlugin` or `TransformPlugin`, built from the types in
 `src/plugin_form.rs`:
 
 - Field types: `text`, `textarea`, `secret`, `number`, `boolean`, `select`,
@@ -341,13 +343,13 @@ Each plugin declares its form next to its configuration struct by overriding
   `folder_drop` (for `tag`/`tag_list`: what a folder dragged from the namespace
   tree becomes: `pattern` enters `folder/**`, used by the outbound `variables`
   field, and `expand` enters the paths of the variables currently below it, used
-  by processor input lists) and `accepts` (for `tag`/`tag_list`: the variable
+  by transform input lists) and `accepts` (for `tag`/`tag_list`: the variable
   types that can be dropped).
 - A `tag_list` with more than 50 entries is shown as a count; editing it opens a
   searchable, virtualized list.
 - Without a descriptor the UI edits the configuration as raw JSON.
 - For outbound plugins the form describes `target`; the engine adds `variables`
-  and `mode`. For processors it describes `params`; the engine adds `inputs` and
+  and `mode`. For transforms it describes `params`; the engine adds `inputs` and
   `outputs` from the declared ports, and `trigger`.
 - `secret` values are never returned by the instance endpoints; an update that
   omits them keeps the stored value. Secrets are supported at the top level and

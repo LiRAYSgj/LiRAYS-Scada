@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Context, Outputs, PortValue, Processor, ProcessorPlugin, Typed, number, parse_params};
+use super::{Context, Outputs, PortValue, Transform, TransformPlugin, Typed, number, parse_params};
 use crate::plugin_form::{
     ConfigError, FieldKind, FolderDrop, FormField, PluginDescriptor, VariableType,
 };
@@ -29,7 +29,7 @@ struct Aggregate {
     op: Operation,
 }
 
-impl ProcessorPlugin for AggregatePlugin {
+impl TransformPlugin for AggregatePlugin {
     fn kind(&self) -> &'static str {
         "aggregate"
     }
@@ -72,15 +72,16 @@ impl ProcessorPlugin for AggregatePlugin {
                 .default_value(json!("average")),
             ],
         )
+        .with_summary("{inputs.values} → {outputs.result}")
     }
 
-    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Processor>, ConfigError> {
+    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Transform>, ConfigError> {
         let Params { op } = parse_params(params)?;
         Ok(Box::new(Aggregate { op }))
     }
 }
 
-impl Processor for Aggregate {
+impl Transform for Aggregate {
     fn compute(&mut self, context: &Context) -> Result<Outputs, String> {
         let values: Vec<f64> = context
             .many("values")
@@ -109,12 +110,12 @@ mod tests {
     use std::collections::HashMap;
 
     fn run(op: &str, values: Vec<Option<Typed>>) -> Outputs {
-        let mut processor = AggregatePlugin.create("test", &json!({"op": op})).unwrap();
+        let mut transform = AggregatePlugin.create("test", &json!({"op": op})).unwrap();
         let context = Context {
             inputs: HashMap::from([("values", PortValue::Many(values))]),
             dt: None,
         };
-        processor.compute(&context).unwrap()
+        transform.compute(&context).unwrap()
     }
 
     fn result(value: f64) -> Outputs {

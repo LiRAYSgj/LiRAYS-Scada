@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
+  import { DropdownMenu } from "bits-ui";
+  import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-svelte";
   import { Button } from "$lib/components/Button";
+  import { DataTable, type DataTableColumn } from "$lib/components/DataTable";
   import * as Dialog from "$lib/components/ui/dialog";
-  import PluginCollectionSection from "./PluginCollectionSection.svelte";
   import PluginInstanceEditor from "./PluginInstanceEditor.svelte";
+  import { renderSummary } from "../summary";
   import {
     createPluginInstance,
     deletePluginInstance,
@@ -28,9 +31,33 @@
     PluginDescriptor,
     PluginInstance,
     PluginInstanceDraft,
+    PluginInstanceState,
   } from "../types";
 
+  interface Props {
+    /** The collection shown; `null` or unknown opens the first one. */
+    collectionId: string | null;
+  }
+
+  let { collectionId }: Props = $props();
+
   const STATUS_REFRESH_MS = 3_000;
+
+  const COLUMNS: DataTableColumn[] = [
+    { id: "name", title: "Name", className: "w-[44%]", sortable: true },
+    { id: "type", title: "Type", className: "w-[22%]", sortable: true },
+    { id: "status", title: "Status", className: "w-[16%]", sortable: true },
+    { id: "actions", title: "Actions", className: "w-[18%] text-right" },
+  ];
+
+  const STATE_DOT: Record<PluginInstanceState, string> = {
+    running: "bg-emerald-500",
+    error: "bg-destructive",
+    stopped: "bg-amber-500",
+    disabled: "bg-muted-foreground/40",
+  };
+
+  type SortColumn = "name" | "type" | "status";
 
   /** A save rejected by the server for one field; shown until that field changes. */
   interface ServerFieldError {
@@ -49,9 +76,16 @@
 
   let collections = $state<PluginCollection[]>([]);
   let instancesByCollection = $state<Record<string, PluginInstance[]>>({});
-  let collapsed = $state<Record<string, boolean>>({});
   let loading = $state(true);
   let loadError = $state("");
+  let instancesError = $state("");
+  let busyId = $state<string | null>(null);
+
+  let search = $state("");
+  let sortBy = $state<SortColumn>("name");
+  let sortDirection = $state<"asc" | "desc">("asc");
+  let pageIndex = $state(0);
+  let pageSize = $state(10);
   let instancesRequestSerial = 0;
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -65,12 +99,35 @@
   let saving = $state(false);
 
   let deleteDialogOpen = $state(false);
+  let deleteCandidate = $state<PluginInstance | null>(null);
   let deleting = $state(false);
   let deleteError = $state("");
 
   let discardDialogOpen = $state(false);
   let pendingDiscardAction: (() => void) | null = null;
   let bypassLeaveGuard = false;
+
+  const collection = $derived(
+    collections.find((item) => item.id === collectionId) ?? null,
+  );
+  const instances = $derived(collection ? (instancesByCollection[collection.id] ?? []) : []);
+  const filteredInstances = $derived.by(() => {
+    const query = search.trim().toLowerCase();
+    const matches = query
+      ? instances.filter((instance) =>
+          [instance.name, typeLabel(instance), summaryOf(instance) ?? ""].some((text) =>
+            text.toLowerCase().includes(query),
+          ),
+        )
+      : instances;
+    const direction = sortDirection === "asc" ? 1 : -1;
+    return [...matches].sort(
+      (a, b) => direction * sortKey(a).localeCompare(sortKey(b), undefined, { numeric: true }),
+    );
+  });
+  const pageRows = $derived(
+    filteredInstances.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize),
+  );
 
   const targetCollection = $derived(
     target ? (collections.find((item) => item.id === target?.collectionId) ?? null) : null,
@@ -134,6 +191,35 @@
     return collection.plugins.find((plugin) => plugin.plugin_type === pluginType) ?? null;
   }
 
+  function typeLabel(instance: PluginInstance): string {
+    return collection ? (findDescriptor(collection, instance.plugin_type)?.display_name ?? instance.plugin_type) : instance.plugin_type;
+  }
+
+  function summaryOf(instance: PluginInstance): string | null {
+    const descriptor = collection ? findDescriptor(collection, instance.plugin_type) : null;
+    return renderSummary(descriptor?.summary, instance.config);
+  }
+
+  function sortKey(instance: PluginInstance): string {
+    if (sortBy === "type") {
+      return typeLabel(instance);
+    }
+    if (sortBy === "status") {
+      return instance.status.state;
+    }
+    return instance.name;
+  }
+
+  function toggleSort(column: SortColumn): void {
+    if (sortBy === column) {
+      sortDirection = sortDirection === "asc" ? "desc" : "asc";
+    } else {
+      sortBy = column;
+      sortDirection = "asc";
+    }
+    pageIndex = 0;
+  }
+
   function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
   }
@@ -143,7 +229,6 @@
     loadError = "";
     try {
       collections = await listPluginCollections();
-      await refreshInstances();
     } catch (error) {
       loadError = errorMessage(error);
     } finally {
@@ -152,17 +237,33 @@
   }
 
   async function refreshInstances(): Promise<void> {
-    const serial = ++instancesRequestSerial;
-    const entries = await Promise.all(
-      collections.map(
-        async (collection) =>
-          [collection.id, await listPluginInstances(collection.base_path)] as const,
-      ),
-    );
-    if (serial !== instancesRequestSerial) {
+    const current = collection;
+    if (!current) {
       return;
     }
-    instancesByCollection = Object.fromEntries(entries);
+    const serial = ++instancesRequestSerial;
+    try {
+      const list = await listPluginInstances(current.base_path);
+      if (serial !== instancesRequestSerial) {
+        return;
+      }
+      instancesByCollection = { ...instancesByCollection, [current.id]: list };
+      instancesError = "";
+    } catch (error) {
+      if (serial === instancesRequestSerial) {
+        instancesError = errorMessage(error);
+      }
+    }
+  }
+
+  function replaceInstance(collectionKey: string, saved: PluginInstance): void {
+    const list = instancesByCollection[collectionKey] ?? [];
+    instancesByCollection = {
+      ...instancesByCollection,
+      [collectionKey]: list.some((item) => item.id === saved.id)
+        ? list.map((item) => (item.id === saved.id ? saved : item))
+        : [...list, saved],
+    };
   }
 
   function openDraft(
@@ -213,15 +314,43 @@
     action?.();
   }
 
-  function startCreate(collection: PluginCollection, pluginType: string): void {
-    guardUnsaved(() => openDraft(collection, null, pluginType));
+  function startCreate(current: PluginCollection, pluginType: string): void {
+    guardUnsaved(() => openDraft(current, null, pluginType));
   }
 
-  function selectInstance(collection: PluginCollection, instance: PluginInstance): void {
+  function editInstance(current: PluginCollection, instance: PluginInstance): void {
     if (target?.instanceId === instance.id) {
       return;
     }
-    guardUnsaved(() => openDraft(collection, instance, instance.plugin_type));
+    guardUnsaved(() => openDraft(current, instance, instance.plugin_type));
+  }
+
+  async function toggleEnabled(current: PluginCollection, instance: PluginInstance): Promise<void> {
+    if (busyId) {
+      return;
+    }
+    busyId = instance.id;
+    try {
+      const saved = await updatePluginInstance(current.base_path, instance.id, {
+        enabled: !instance.enabled,
+      });
+      replaceInstance(current.id, saved);
+      if (target?.instanceId === saved.id && draft) {
+        // Toggling is disabled while the open draft has changes, so the snapshot moves with it.
+        draft = { ...draft, enabled: saved.enabled };
+        draftSnapshot = JSON.stringify(draft);
+      }
+    } catch (error) {
+      instancesError = errorMessage(error);
+    } finally {
+      busyId = null;
+    }
+  }
+
+  function requestDelete(instance: PluginInstance): void {
+    deleteCandidate = instance;
+    deleteError = "";
+    deleteDialogOpen = true;
   }
 
   function validateDraft(current: PluginInstanceDraft): {
@@ -275,15 +404,9 @@
             enabled: draft.enabled,
             config,
           });
-      const instances = instancesByCollection[collection.id] ?? [];
-      instancesByCollection = {
-        ...instancesByCollection,
-        [collection.id]: instances.some((item) => item.id === saved.id)
-          ? instances.map((item) => (item.id === saved.id ? saved : item))
-          : [...instances, saved],
-      };
+      replaceInstance(collection.id, saved);
       closeEditor();
-      void refreshInstances().catch(() => undefined);
+      void refreshInstances();
     } catch (error) {
       const field = error instanceof PluginInstanceError ? error.field : undefined;
       const key = serverErrorKey(submitted, field);
@@ -305,23 +428,26 @@
   }
 
   async function confirmDelete(): Promise<void> {
-    if (!targetCollection || !targetInstance || deleting) {
+    const current = collection;
+    if (!current || !deleteCandidate || deleting) {
       return;
     }
     deleting = true;
     deleteError = "";
-    const collection = targetCollection;
-    const instanceId = targetInstance.id;
+    const instanceId = deleteCandidate.id;
     try {
-      await deletePluginInstance(collection.base_path, instanceId);
+      await deletePluginInstance(current.base_path, instanceId);
       instancesByCollection = {
         ...instancesByCollection,
-        [collection.id]: (instancesByCollection[collection.id] ?? []).filter(
+        [current.id]: (instancesByCollection[current.id] ?? []).filter(
           (item) => item.id !== instanceId,
         ),
       };
       deleteDialogOpen = false;
-      closeEditor();
+      deleteCandidate = null;
+      if (target?.instanceId === instanceId) {
+        closeEditor();
+      }
     } catch (error) {
       deleteError = errorMessage(error);
     } finally {
@@ -343,13 +469,32 @@
     });
   });
 
+  $effect(() => {
+    if (loading || collections.length === 0) {
+      return;
+    }
+    const id = collection?.id ?? null;
+    // Runs when the shown collection changes; the leave guard already ran for the open editor.
+    untrack(() => {
+      if (id === null) {
+        void goto(`/integrations/${collections[0].id}`, { replaceState: true });
+        return;
+      }
+      closeEditor();
+      search = "";
+      pageIndex = 0;
+      instancesError = "";
+      void refreshInstances();
+    });
+  });
+
   onMount(() => {
     void loadCollections();
     refreshTimer = setInterval(() => {
-      if (document.hidden || loading || collections.length === 0) {
+      if (document.hidden || loading || !collection) {
         return;
       }
-      void refreshInstances().catch(() => undefined);
+      void refreshInstances();
     }, STATUS_REFRESH_MS);
   });
 
@@ -362,36 +507,141 @@
 </script>
 
 <div class="flex h-full min-h-0">
-  <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-    <div class="border-b border-border px-4 py-3">
-      <h2 class="text-xl font-semibold text-foreground">Integrations</h2>
-    </div>
-    <div class="min-h-0 flex-1 overflow-auto">
-      {#if loading}
-        <p class="px-4 py-6 text-sm text-muted-foreground">Loading…</p>
-      {:else if loadError}
-        <div class="space-y-3 px-4 py-6">
-          <p class="text-sm text-destructive">{loadError}</p>
-          <Button variant="outline-muted" size="sm" label="Retry" onclick={() => void loadCollections()} />
-        </div>
-      {:else}
-        {#each collections as collection (collection.id)}
-          <PluginCollectionSection
-            {collection}
-            instances={instancesByCollection[collection.id] ?? []}
-            expanded={!collapsed[collection.id]}
-            selectedInstanceId={target?.collectionId === collection.id ? target.instanceId : null}
-            onToggle={() => (collapsed[collection.id] = !collapsed[collection.id])}
-            onCreate={(pluginType) => startCreate(collection, pluginType)}
-            onSelect={(instance) => selectInstance(collection, instance)}
-          />
-        {/each}
-      {/if}
-    </div>
+  <div class="min-h-0 min-w-0 flex-1">
+    {#if loadError}
+      <div class="space-y-3 px-6 py-6">
+        <p class="text-sm text-destructive">{loadError}</p>
+        <Button variant="outline-muted" size="sm" label="Retry" onclick={() => void loadCollections()} />
+      </div>
+    {:else}
+      <DataTable
+        title={collection?.label ?? "Integrations"}
+        description={collection?.description ?? ""}
+        searchId="integrations-search"
+        searchLabel={`Search ${collection?.label ?? "integrations"}`}
+        searchPlaceholder="Search by name, type or details"
+        searchValue={search}
+        onSearchChange={(value) => {
+          search = value;
+          pageIndex = 0;
+        }}
+        columns={COLUMNS}
+        onSort={(columnId) => toggleSort(columnId as SortColumn)}
+        rows={pageRows}
+        rowKey={(instance) => instance.id}
+        selectedKey={target?.collectionId === collection?.id ? target?.instanceId : null}
+        loading={loading || (collection !== null && instancesByCollection[collection.id] === undefined && !instancesError)}
+        loadingLabel="Loading…"
+        errorMessage={instancesError ? `Failed to load: ${instancesError}` : ""}
+        emptyLabel={search.trim() ? "No matches." : `No ${collection?.label.toLowerCase() ?? ""} yet.`}
+        total={filteredInstances.length}
+        {pageIndex}
+        {pageSize}
+        onPageChange={(nextIndex, nextSize) => {
+          pageIndex = nextIndex;
+          pageSize = nextSize;
+        }}
+      >
+        {#snippet actions()}
+          {#if collection}
+            {@const current = collection}
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger disabled={current.plugins.length === 0}>
+                {#snippet child({ props })}
+                  <Button
+                    {...props}
+                    variant="outline-accent"
+                    icon={Plus}
+                    label="Create"
+                    title={`New in ${current.label}`}
+                    ariaLabel={`New in ${current.label}`}
+                    disabled={current.plugins.length === 0}
+                  />
+                {/snippet}
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="end"
+                  sideOffset={4}
+                  class="ring-foreground/10 bg-popover text-popover-foreground z-50 min-w-40 rounded-lg p-1 shadow-md ring-1 outline-none"
+                >
+                  {#each current.plugins as plugin (plugin.plugin_type)}
+                    <DropdownMenu.Item
+                      class="focus:bg-accent focus:text-accent-foreground flex min-h-7 cursor-default items-center rounded-md px-2 py-1 text-xs/relaxed outline-hidden select-none"
+                      onSelect={() => startCreate(current, plugin.plugin_type)}
+                    >
+                      {plugin.display_name}
+                    </DropdownMenu.Item>
+                  {/each}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          {/if}
+        {/snippet}
+        {#snippet row(instance: PluginInstance)}
+          {@const summary = summaryOf(instance)}
+          <td class="px-6 py-3 align-top">
+            <div class="truncate text-sm font-semibold text-foreground">{instance.name}</div>
+            {#if instance.status.last_error}
+              <div class="mt-0.5 truncate text-xs text-destructive" title={instance.status.last_error}>
+                {instance.status.last_error}
+              </div>
+            {:else if summary}
+              <div class="mt-0.5 truncate text-xs text-muted-foreground" title={summary}>{summary}</div>
+            {:else}
+              <div class="mt-0.5 text-xs text-muted-foreground">-</div>
+            {/if}
+          </td>
+          <td class="px-6 py-3 align-top">
+            <div class="truncate text-xs text-muted-foreground">{typeLabel(instance)}</div>
+          </td>
+          <td class="px-6 py-3 align-top">
+            <span
+              class="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs font-medium capitalize text-foreground"
+            >
+              <span class={`size-2 shrink-0 rounded-full ${STATE_DOT[instance.status.state]}`}></span>
+              {instance.status.state}
+            </span>
+          </td>
+          <td class="px-6 py-3 align-top">
+            <div class="flex justify-end gap-1">
+              <Button
+                variant="icon"
+                icon={instance.enabled ? Pause : Play}
+                label=""
+                title={instance.enabled ? "Disable" : "Enable"}
+                ariaLabel={instance.enabled ? `Disable ${instance.name}` : `Enable ${instance.name}`}
+                disabled={busyId !== null || (target?.instanceId === instance.id && dirty)}
+                onclick={() => collection && void toggleEnabled(collection, instance)}
+              />
+              <Button
+                variant="icon"
+                icon={Pencil}
+                label=""
+                title="Edit"
+                ariaLabel={`Edit ${instance.name}`}
+                disabled={busyId === instance.id}
+                onclick={() => collection && editInstance(collection, instance)}
+              />
+              <Button
+                variant="icon"
+                icon={Trash2}
+                label=""
+                title="Remove"
+                ariaLabel={`Remove ${instance.name}`}
+                class="border-destructive/45 text-destructive hover:border-destructive/70 hover:bg-destructive/12 hover:text-destructive"
+                disabled={busyId === instance.id}
+                onclick={() => requestDelete(instance)}
+              />
+            </div>
+          </td>
+        {/snippet}
+      </DataTable>
+    {/if}
   </div>
 
   {#if draft && targetCollection}
-    <aside class="flex h-full w-[42%] min-w-[340px] max-w-[520px] flex-col border-l border-border">
+    <aside class="ml-3 flex h-full w-[42%] min-w-[340px] max-w-[520px] flex-col rounded-md border border-border bg-card">
       <PluginInstanceEditor
         collection={targetCollection}
         descriptor={targetDescriptor}
@@ -403,10 +653,7 @@
         {dirty}
         onSave={() => void save()}
         onClose={() => guardUnsaved(closeEditor)}
-        onDelete={() => {
-          deleteError = "";
-          deleteDialogOpen = true;
-        }}
+        onDelete={() => targetInstance && requestDelete(targetInstance)}
       />
     </aside>
   {/if}
@@ -424,7 +671,7 @@
       <Dialog.Header>
         <Dialog.Title>Confirm removal</Dialog.Title>
         <Dialog.Description>
-          Remove "{targetInstance?.name}"? Its namespace variables are kept.
+          Remove "{deleteCandidate?.name}"? Its namespace variables are kept.
         </Dialog.Description>
         {#if deleteError}
           <p class="text-destructive text-xs/relaxed">{deleteError}</p>
@@ -443,7 +690,7 @@
           label="Remove"
           loadingLabel="Removing..."
           loading={deleting}
-          disabled={deleting || !targetInstance}
+          disabled={deleting || !deleteCandidate}
         />
       </Dialog.Footer>
     </form>

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Context, Outputs, PortValue, Processor, ProcessorPlugin, Typed, parse_params};
+use super::{Context, Outputs, PortValue, Transform, TransformPlugin, Typed, parse_params};
 use crate::plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor, VariableType};
 
 pub struct LinearScalePlugin;
@@ -17,7 +17,7 @@ struct LinearScale {
     clamp: bool,
 }
 
-impl ProcessorPlugin for LinearScalePlugin {
+impl TransformPlugin for LinearScalePlugin {
     fn kind(&self) -> &'static str {
         "linear_scale"
     }
@@ -57,9 +57,10 @@ impl ProcessorPlugin for LinearScalePlugin {
                     .default_value(json!(false)),
             ],
         )
+        .with_summary("{inputs.input} → {outputs.output}")
     }
 
-    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Processor>, ConfigError> {
+    fn create(&self, _: &str, params: &Value) -> Result<Box<dyn Transform>, ConfigError> {
         let scale: LinearScale = parse_params(params)?;
         let limits = [
             ("in_min", scale.in_min),
@@ -80,7 +81,7 @@ impl ProcessorPlugin for LinearScalePlugin {
     }
 }
 
-impl Processor for LinearScale {
+impl Transform for LinearScale {
     fn compute(&mut self, context: &Context) -> Result<Outputs, String> {
         let Some(input) = context.number("input") else {
             return Ok(vec![]);
@@ -109,12 +110,12 @@ mod tests {
     use std::collections::HashMap;
 
     fn scale(params: Value, input: Option<Typed>) -> Outputs {
-        let mut processor = LinearScalePlugin.create("test", &params).unwrap();
+        let mut transform = LinearScalePlugin.create("test", &params).unwrap();
         let context = Context {
             inputs: HashMap::from([("input", PortValue::One(input))]),
             dt: None,
         };
-        processor.compute(&context).unwrap()
+        transform.compute(&context).unwrap()
     }
 
     fn output(value: f64) -> Outputs {

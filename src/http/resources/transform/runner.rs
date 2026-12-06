@@ -17,16 +17,16 @@ use super::{DEFAULT_INTERVAL_MS, DEFAULT_MIN_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::{
     http::resources::plugin_instances::{InstanceState, InstanceStatus, drain_events},
     plugin_form::{ConfigError, FieldKind, FormField, VariableType},
-    processor::{Context, PortValue, Processor, ProcessorPlugin, Typed, number},
     rtdata::{
         pattern::PathPattern,
         variable::{ValueBatch, VariableManager},
     },
+    transform::{Context, PortValue, Transform, TransformPlugin, Typed, number},
 };
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ProcessorConfig {
+struct TransformConfig {
     inputs: Map<String, Value>,
     outputs: Map<String, Value>,
     params: Value,
@@ -78,7 +78,7 @@ struct Port {
 
 /// A validated instance, ready to run.
 pub struct Instance {
-    processor: Box<dyn Processor>,
+    transform: Box<dyn Transform>,
     inputs: Vec<Port>,
     outputs: Vec<Port>,
     min_interval: Option<Duration>,
@@ -87,11 +87,11 @@ pub struct Instance {
 
 /// Validates ports and triggers and lets the plugin validate `params`.
 pub(super) fn prepare(
-    plugin: &dyn ProcessorPlugin,
+    plugin: &dyn TransformPlugin,
     instance_id: &str,
     config: &Value,
 ) -> Result<Instance, ConfigError> {
-    let config: ProcessorConfig =
+    let config: TransformConfig =
         serde_json::from_value(config.clone()).map_err(|e| e.to_string())?;
     let inputs = bind_ports("inputs", &plugin.inputs(), &config.inputs, false)?;
     let outputs = bind_ports("outputs", &plugin.outputs(), &config.outputs, true)?;
@@ -142,7 +142,7 @@ pub(super) fn prepare(
     }
 
     Ok(Instance {
-        processor: plugin
+        transform: plugin
             .create(instance_id, &config.params)
             .map_err(|error| error.within("params"))?,
         inputs,
@@ -234,7 +234,7 @@ impl Binding {
     }
 }
 
-/// Runs the processor on its triggers until cancelled. Errors are reported in the status
+/// Runs the transform on its triggers until cancelled. Errors are reported in the status
 /// and the instance keeps running, so it recovers once inputs or the namespace allow it.
 pub(super) async fn run(
     mut instance: Instance,
@@ -316,7 +316,7 @@ pub(super) async fn run(
                 });
             }
             Err(error) => {
-                log::warn!("Processor computation failed: {error}");
+                log::warn!("Transform computation failed: {error}");
                 status.send_replace(InstanceStatus {
                     state: InstanceState::Error,
                     last_error: Some(error),
@@ -372,10 +372,10 @@ async fn compute(
         inputs,
         dt: last_success.map(|last| now - last),
     };
-    let outputs = match instance.processor.compute(&context) {
+    let outputs = match instance.transform.compute(&context) {
         Ok(outputs) => outputs,
         Err(error) => {
-            instance.processor.reset();
+            instance.transform.reset();
             *last_success = None;
             return Err(error);
         }

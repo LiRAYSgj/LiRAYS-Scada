@@ -4,7 +4,7 @@ use std::path::Path;
 
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr,
-    sea_query::{ColumnType, TableCreateStatement},
+    sea_query::{Alias, ColumnType, Expr, Query, Table, TableCreateStatement},
 };
 use url::Url;
 
@@ -107,6 +107,32 @@ pub async fn create_table_if_missing(
     Ok(())
 }
 
+/// Renames `from` to `to` when only `from` exists, keeping the rows of a table whose name changed.
+///
+/// Existence is probed by selecting from the table, so a probe that fails for any other reason
+/// counts as missing; schema creation right after it then reports the underlying error.
+pub async fn rename_table_if_present(
+    db: &DatabaseConnection,
+    from: &str,
+    to: &str,
+) -> Result<(), DbErr> {
+    if table_exists(db, to).await || !table_exists(db, from).await {
+        return Ok(());
+    }
+    db.execute(Table::rename().table(Alias::new(from), Alias::new(to)))
+        .await?;
+    Ok(())
+}
+
+async fn table_exists(db: &DatabaseConnection, table: &str) -> bool {
+    let probe = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new(table))
+        .limit(1)
+        .to_owned();
+    db.query_one(&probe).await.is_ok()
+}
+
 /// Unbounded text: MySQL `TEXT` stops at 64 KiB, so JSON documents use `LONGTEXT` there.
 pub fn large_text(backend: DatabaseBackend) -> ColumnType {
     match backend {
@@ -118,6 +144,7 @@ pub fn large_text(backend: DatabaseBackend) -> ColumnType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_orm::Statement;
 
     fn config(url: Option<&str>, user: Option<&str>, password: Option<&str>) -> DatabaseConfig {
         DatabaseConfig {
@@ -169,5 +196,42 @@ mod tests {
                 .connection_url(dir)
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn rename_table_if_present_keeps_rows_and_never_overwrites() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE old_items (id TEXT); INSERT INTO old_items VALUES ('a');",
+        )
+        .await
+        .unwrap();
+
+        rename_table_if_present(&db, "old_items", "items")
+            .await
+            .unwrap();
+        assert!(!table_exists(&db, "old_items").await);
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT id FROM items",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<String>("", "id").unwrap(), "a");
+
+        db.execute_unprepared("CREATE TABLE old_items (id TEXT)")
+            .await
+            .unwrap();
+        rename_table_if_present(&db, "old_items", "items")
+            .await
+            .unwrap();
+        assert!(table_exists(&db, "old_items").await);
+
+        rename_table_if_present(&db, "missing", "other")
+            .await
+            .unwrap();
+        assert!(!table_exists(&db, "other").await);
     }
 }

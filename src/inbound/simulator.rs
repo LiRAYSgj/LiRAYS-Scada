@@ -154,6 +154,7 @@ impl InboundPlugin for SimulatorPlugin {
                 .required(),
             ],
         )
+        .with_summary("{variables.path}")
     }
 
     fn create(

@@ -40,6 +40,8 @@ pub trait PluginKind: Send + Sync + 'static {
     const TABLE: &'static str;
     /// Human-readable collection name.
     const LABEL: &'static str;
+    /// One sentence shown under the collection name.
+    const DESCRIPTION: &'static str;
 
     fn plugin_type(plugin: &Self::Plugin) -> &'static str;
 
@@ -186,6 +188,7 @@ pub struct InstanceInfo {
 pub struct PluginCollection {
     pub id: &'static str,
     pub label: &'static str,
+    pub description: &'static str,
     /// Base path of the instance CRUD routes.
     pub base_path: String,
     pub plugins: Vec<PluginDescriptor>,
@@ -304,6 +307,13 @@ impl<K: PluginKind> PluginManager<K> {
     ) -> Result<Self, String> {
         let mut registry = HashMap::new();
         for plugin in plugins {
+            K::descriptor(&plugin).validate_summary().map_err(|error| {
+                format!(
+                    "Plugin `{}` in {}: {error}",
+                    K::plugin_type(&plugin),
+                    K::TABLE
+                )
+            })?;
             if registry.insert(K::plugin_type(&plugin), plugin).is_some() {
                 return Err(format!("Duplicate plugin registration in {}", K::TABLE));
             }
@@ -332,6 +342,7 @@ impl<K: PluginKind> PluginManager<K> {
         PluginCollection {
             id: K::TABLE,
             label: K::LABEL,
+            description: K::DESCRIPTION,
             base_path: format!("/api/{}", K::TABLE),
             plugins,
         }

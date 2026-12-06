@@ -57,11 +57,14 @@ export interface PluginDescriptor {
   description?: string;
   /** `null` when the plugin declares no form; the configuration is edited as raw JSON. */
   fields: FormField[] | null;
+  /** Template such as `{target.host}:{target.port}`; see `summary.ts`. */
+  summary?: string;
 }
 
 export interface PluginCollection {
   id: string;
   label: string;
+  description: string;
   base_path: string;
   plugins: PluginDescriptor[];
 }

@@ -9,14 +9,14 @@ use crate::http::resources::namespace;
 use crate::http::resources::outbound::service as outbound;
 use crate::http::resources::plugin_collections;
 use crate::http::resources::plugin_instances;
-use crate::http::resources::processor::service as processor;
+use crate::http::resources::transform::service as transform;
 use crate::http::resources::views::service as views;
 
 #[derive(OpenApi)]
 #[openapi(
     paths(
         inbound::plugins, inbound::list, inbound::get, inbound::create, inbound::update, inbound::delete,
-        processor::plugins, processor::list, processor::get, processor::create, processor::update, processor::delete,
+        transform::plugins, transform::list, transform::get, transform::create, transform::update, transform::delete,
         outbound::plugins, outbound::list, outbound::get, outbound::create, outbound::update, outbound::delete,
         namespace::variables,
         plugin_collections::list,
@@ -44,7 +44,7 @@ use crate::http::resources::views::service as views;
     modifiers(&Security),
     tags(
         (name = "Inbound", description = "Admin-only inbound connections and compiled plugins"),
-        (name = "Processors", description = "Admin-only processors: calculations from namespace inputs to output variables"),
+        (name = "Transforms", description = "Admin-only transforms: calculations from namespace inputs to output variables"),
         (name = "Outbound", description = "Admin-only outbound connections and compiled plugins"),
         (name = "Namespace", description = "Admin-only namespace queries for configuration forms"),
         (name = "Plugin collections", description = "Admin-only instance collections and plugin configuration forms"),
@@ -138,7 +138,7 @@ mod tests {
         }
         assert!(document["paths"]["/api/inbound"]["post"].is_object());
         assert!(document["paths"]["/api/outbound"]["post"].is_object());
-        assert!(document["paths"]["/api/processors"]["post"].is_object());
+        assert!(document["paths"]["/api/transforms"]["post"].is_object());
         assert!(document["paths"]["/api/namespace/variables"]["get"].is_object());
         assert!(document["paths"]["/api/plugin-collections"]["get"].is_object());
         assert!(document["components"]["securitySchemes"]["bearerAuth"].is_object());

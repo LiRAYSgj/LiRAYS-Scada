@@ -23,7 +23,7 @@ pub(crate) struct AuthConfig {
 pub struct AppState {
     pub(crate) outbound: Arc<super::resources::outbound::service::OutboundManager>,
     pub(crate) inbound: Arc<super::resources::inbound::service::InboundManager>,
-    pub(crate) processors: Arc<super::resources::processor::service::ProcessorManager>,
+    pub(crate) transforms: Arc<super::resources::transform::service::TransformManager>,
     pub(crate) views: Arc<ViewManager>,
     pub(crate) users: Arc<user::service::UserManager>,
     pub(crate) patoken_manager: Arc<patoken::service::PATokenManager>,
