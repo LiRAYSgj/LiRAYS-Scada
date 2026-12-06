@@ -33,6 +33,7 @@ import {
   timeTickStep,
   type TrendPoint,
 } from "./trend-data";
+import { fitPath } from "./trend-legend";
 import styles from "./trend.widget.css?raw";
 
 /** Most variables one trend accepts; more lines stop being readable. */
@@ -46,6 +47,10 @@ const MAX_WINDOW_SEC = 600;
 const DEFAULT_WINDOW_SEC = 60;
 /** Redraw at most this often; the chart scrolls smoothly at 30 fps. */
 const FRAME_INTERVAL_MS = 1000 / 30;
+/** Widest a variable path gets in the hover tooltip, in px. */
+const TIP_NAME_WIDTH = 220;
+/** A tooltip pinned by a tap goes away after this long without touches. */
+const PIN_TIMEOUT_MS = 5000;
 
 /**
  * Series colors after the first (which uses the configured primary color), in
@@ -83,7 +88,6 @@ interface TrendConfig {
   thresholdDisplay: ThresholdDisplay;
   yScale: YScale;
   showGrid: boolean;
-  showLegend: boolean;
   decimalPlaces: number;
 }
 
@@ -92,7 +96,6 @@ interface Series {
   buffer: TrendSeriesBuffer;
   /** Last raw value seen, to push only on change. */
   lastRaw: TagScalarValue | undefined;
-  hidden: boolean;
   color: string;
 }
 
@@ -162,7 +165,6 @@ function readConfig(data: PlantAssetNodeData): TrendConfig {
       "auto",
     ),
     showGrid: Boolean(get("showGrid", true)),
-    showLegend: Boolean(get("showLegend", true)),
     decimalPlaces: clampNumber(get("decimalPlaces", 1), 0, 10, 1),
   };
 }
@@ -189,14 +191,13 @@ function declaredRange(tag: BoundWidgetTag): { min: number; max: number } {
   return resolveNumericRange(tag.min, tag.max, DEFAULT_NUMERIC_RANGE);
 }
 
-function shortName(tag: BoundWidgetTag): string {
-  return tag.name || tag.path || tag.id;
+/** Full path when known, so variables with the same name can be told apart. */
+function fullName(tag: BoundWidgetTag): string {
+  return tag.path || tag.name || tag.id;
 }
 
 const BODY_HTML = `
 <div class="trend">
-  <div class="trend-head" hidden><span class="trend-range"></span><span class="trend-value"></span></div>
-  <div class="trend-legend" hidden></div>
   <div class="trend-plot">
     <canvas aria-hidden="true"></canvas>
     <div class="trend-empty"></div>
@@ -206,10 +207,6 @@ const BODY_HTML = `
 
 class TrendController implements MountedWidget {
   private readonly host: HTMLElement;
-  private readonly head: HTMLElement;
-  private readonly rangeEl: HTMLElement;
-  private readonly valueEl: HTMLElement;
-  private readonly legend: HTMLElement;
   private readonly plot: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
@@ -219,9 +216,10 @@ class TrendController implements MountedWidget {
   private data: PlantAssetNodeData | null = null;
   private config: TrendConfig | null = null;
   private series: Series[] = [];
-  private legendKey = "";
-  private highlighted: string | null = null;
   private hoverX: number | null = null;
+  /** Touch: the tooltip stays where it was tapped until tapped away or idle. */
+  private pinned = false;
+  private pinTimer: ReturnType<typeof setTimeout> | null = null;
   private yRange: { min: number; max: number } | null = null;
   private plotWidth = 0;
   private plotHeight = 0;
@@ -232,10 +230,11 @@ class TrendController implements MountedWidget {
     grid: "rgba(128,128,128,0.2)",
     text: "#8d8d97",
     font: "system-ui, sans-serif",
+    fontSize: 11,
     surface: "#1a1b1f",
   };
   private colorsReadAt = 0;
-  private headerAt = 0;
+  private measureCtx: CanvasRenderingContext2D | null = null;
   private readonly cleanups: (() => void)[] = [];
 
   constructor({ host, body }: WidgetMountContext) {
@@ -243,10 +242,6 @@ class TrendController implements MountedWidget {
     body.innerHTML = BODY_HTML;
     const q = <T extends HTMLElement>(selector: string) =>
       body.querySelector(selector) as T;
-    this.head = q(".trend-head");
-    this.rangeEl = q(".trend-range");
-    this.valueEl = q(".trend-value");
-    this.legend = q(".trend-legend");
     this.plot = q(".trend-plot");
     this.canvas = q<HTMLCanvasElement>("canvas");
     this.ctx = this.canvas.getContext("2d");
@@ -273,36 +268,58 @@ class TrendController implements MountedWidget {
     );
 
     this.listen(this.plot, "pointermove", (event) => {
-      const rect = this.plot.getBoundingClientRect();
-      this.hoverX = (event as PointerEvent).clientX - rect.left;
+      const pointer = event as PointerEvent;
+      if (pointer.pointerType !== "mouse" && !this.pinned) return;
+      this.hoverX = this.plotX(pointer);
+      if (this.pinned) this.armUnpin();
     });
-    this.listen(this.plot, "pointerleave", () => {
-      this.hoverX = null;
+    this.listen(this.plot, "pointerleave", (event) => {
+      // A finger lifting also "leaves"; a pinned tooltip stays.
+      if ((event as PointerEvent).pointerType === "mouse") this.hoverX = null;
     });
-    this.listen(this.legend, "pointerover", (event) => {
-      const item = (event.target as Element).closest<HTMLElement>(
-        ".trend-legend-item",
-      );
-      this.highlighted = item?.dataset.tagId ?? null;
-    });
-    this.listen(this.legend, "pointerleave", () => {
-      this.highlighted = null;
-    });
-    this.listen(this.legend, "click", (event) => {
-      const item = (event.target as Element).closest<HTMLElement>(
-        ".trend-legend-item",
-      );
-      if (!item) return;
-      // Toggling a line is a view action, not a widget click.
-      if (this.data?.interactionMode === "runtime") event.stopPropagation();
-      const series = this.series.find(
-        (entry) => entry.tag.id === item.dataset.tagId,
-      );
-      if (series) {
-        series.hidden = !series.hidden;
-        this.renderLegend(true);
+    // Touch screens (HMI panels) have no hover: a tap pins the tooltip,
+    // dragging moves it, and a tap on the same spot or outside the chart
+    // removes it. It also goes away after a few idle seconds.
+    this.listen(this.plot, "pointerdown", (event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.pointerType === "mouse") return;
+      const x = this.plotX(pointer);
+      if (
+        this.pinned &&
+        this.hoverX !== null &&
+        Math.abs(x - this.hoverX) < 16
+      ) {
+        this.unpin();
+        return;
       }
+      this.pinned = true;
+      this.hoverX = x;
+      this.armUnpin();
     });
+    const onOutsideDown = (event: PointerEvent) => {
+      if (this.pinned && !event.composedPath().includes(this.plot))
+        this.unpin();
+    };
+    document.addEventListener("pointerdown", onOutsideDown, true);
+    this.cleanups.push(() =>
+      document.removeEventListener("pointerdown", onOutsideDown, true),
+    );
+  }
+
+  private plotX(event: PointerEvent): number {
+    return event.clientX - this.plot.getBoundingClientRect().left;
+  }
+
+  private armUnpin(): void {
+    if (this.pinTimer !== null) clearTimeout(this.pinTimer);
+    this.pinTimer = setTimeout(() => this.unpin(), PIN_TIMEOUT_MS);
+  }
+
+  private unpin(): void {
+    if (this.pinTimer !== null) clearTimeout(this.pinTimer);
+    this.pinTimer = null;
+    this.pinned = false;
+    this.hoverX = null;
   }
 
   private listen(
@@ -317,6 +334,10 @@ class TrendController implements MountedWidget {
   update(data: PlantAssetNodeData): void {
     this.data = data;
     this.config = readConfig(data);
+    this.plot.classList.toggle(
+      "is-runtime",
+      data.interactionMode === "runtime",
+    );
     const now = performance.now() / 1000;
     const slotSec = this.config.windowSec / slotCountForWidth(this.plotWidth);
     const tags = getBindingTags(data, BINDING_KEY).slice(
@@ -331,7 +352,6 @@ class TrendController implements MountedWidget {
         tag,
         buffer: new TrendSeriesBuffer(),
         lastRaw: undefined,
-        hidden: false,
         color: "",
       };
       entry.tag = tag;
@@ -347,9 +367,6 @@ class TrendController implements MountedWidget {
       }
       return entry;
     });
-
-    this.renderHeader();
-    this.renderLegend(false);
     this.schedule();
   }
 
@@ -358,6 +375,7 @@ class TrendController implements MountedWidget {
     this.raf = null;
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
+    if (this.pinTimer !== null) clearTimeout(this.pinTimer);
     this.series = [];
   }
 
@@ -372,91 +390,14 @@ class TrendController implements MountedWidget {
     return this.host.clientWidth < 280 || this.host.clientHeight < 150;
   }
 
-  private renderHeader(): void {
-    const config = this.config!;
-    const single = this.series.length === 1 ? this.series[0] : null;
-    const showHead = config.showLegend && single !== null;
-    this.head.hidden = !showHead;
-    if (!showHead || !single) return;
-    const latest = single.buffer.latest;
-    const unit = single.tag.unit
-      ? `<small>${escapeHtml(String(single.tag.unit))}</small>`
-      : "";
-    this.valueEl.innerHTML = latest
-      ? `${escapeHtml(this.formatValue(single, latest.v))}${unit}`
-      : "--";
-    const extent = single.buffer.extent(
-      performance.now() / 1000 - config.windowSec,
-    );
-    this.rangeEl.textContent =
-      extent && !this.isCompact
-        ? `min ${this.formatValue(single, extent.min)} · max ${this.formatValue(single, extent.max)}`
-        : "";
-  }
-
-  /** Rebuilds the legend when its entries change; otherwise only refreshes values. */
-  private renderLegend(force: boolean): void {
-    const config = this.config!;
-    const show = config.showLegend && this.series.length > 1 && !this.isCompact;
-    this.legend.hidden = !show;
-    if (!show) {
-      this.legendKey = "";
-      return;
-    }
-    const key = this.series
-      .map(
-        (entry) =>
-          `${entry.tag.id}:${entry.color}:${entry.hidden}:${shortName(entry.tag)}:${entry.tag.unit ?? ""}`,
-      )
-      .join("|");
-    if (force || key !== this.legendKey) {
-      this.legendKey = key;
-      this.legend.innerHTML =
-        this.series
-          .map(
-            (
-              entry,
-            ) => `<span class="trend-legend-item${entry.hidden ? " is-off" : ""}" data-tag-id="${escapeHtml(entry.tag.id)}" title="${escapeHtml(entry.tag.path ?? shortName(entry.tag))}">
-  <i class="trend-swatch" style="background:${escapeHtml(entry.color)}"></i>
-  <span class="trend-legend-name">${escapeHtml(shortName(entry.tag))}</span>
-  <span class="trend-legend-value"></span>
-  ${entry.tag.unit ? `<span class="trend-legend-unit">${escapeHtml(String(entry.tag.unit))}</span>` : ""}
-</span>`,
-          )
-          .join("") + `<span class="trend-legend-more" hidden></span>`;
-      this.fitLegend();
-    }
-    const items =
-      this.legend.querySelectorAll<HTMLElement>(".trend-legend-item");
-    items.forEach((item, index) => {
-      const entry = this.series[index];
-      const latest = entry?.buffer.latest;
-      const valueEl = item.querySelector(".trend-legend-value");
-      if (valueEl)
-        valueEl.textContent = latest ? this.formatValue(entry, latest.v) : "--";
-    });
-  }
-
-  /** Hides trailing legend items that do not fit and shows "+N more" instead. */
-  private fitLegend(): void {
-    if (this.legend.hidden) return;
-    this.legend.style.maxHeight = `${Math.max(18, Math.round(this.host.clientHeight * 0.34))}px`;
-    const items = [
-      ...this.legend.querySelectorAll<HTMLElement>(".trend-legend-item"),
-    ];
-    const more = this.legend.querySelector<HTMLElement>(".trend-legend-more");
-    items.forEach((item) => (item.hidden = false));
-    if (more) more.hidden = true;
-    let hiddenCount = 0;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      if (this.legend.scrollHeight <= this.legend.clientHeight + 1) break;
-      items[i].hidden = true;
-      hiddenCount += 1;
-      if (more) {
-        more.hidden = false;
-        more.textContent = `+${hiddenCount} more`;
-      }
-    }
+  /** Width of `text` in the font `element` uses. */
+  private measureIn(element: HTMLElement): (text: string) => number {
+    this.measureCtx ??= document.createElement("canvas").getContext("2d");
+    const ctx = this.measureCtx;
+    if (!ctx) return (text) => text.length * 7;
+    const style = getComputedStyle(element);
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return (text) => ctx.measureText(text).width;
   }
 
   private onResize(): void {
@@ -466,10 +407,8 @@ class TrendController implements MountedWidget {
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
-    if (this.config) {
-      this.renderHeader();
-      this.renderLegend(true);
-    }
+    // Text sizes follow the widget size.
+    this.colorsReadAt = 0;
     this.schedule();
   }
 
@@ -492,11 +431,14 @@ class TrendController implements MountedWidget {
     const style = getComputedStyle(this.host);
     const read = (name: string, fallback: string) =>
       style.getPropertyValue(name).trim() || fallback;
+    // The plot uses the shared caption size, which scales with the widget.
+    const fontSize = parseFloat(getComputedStyle(this.plot).fontSize);
     this.colors = {
       grid: read("--border", this.colors.grid),
       text: read("--text-muted", this.colors.text),
       surface: read("--card", this.colors.surface),
       font: style.fontFamily || this.colors.font,
+      fontSize: Number.isFinite(fontSize) ? fontSize : this.colors.fontSize,
     };
   }
 
@@ -510,19 +452,13 @@ class TrendController implements MountedWidget {
 
     const left = now - config.windowSec;
     for (const entry of this.series) entry.buffer.trim(left);
-    // The min/max of the header changes as values leave the window.
-    if (this.series.length === 1 && nowMs - this.headerAt > 500) {
-      this.headerAt = nowMs;
-      this.renderHeader();
-    }
-
     const width = this.plotWidth;
     const height = this.plotHeight;
     const dpr = this.canvas.width / Math.max(1, width);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const visible = this.series.filter((entry) => !entry.hidden);
+    const visible = this.series;
     const hasData = visible.some((entry) => entry.buffer.length > 0);
     this.emptyEl.hidden = hasData;
     this.emptyEl.textContent =
@@ -533,12 +469,7 @@ class TrendController implements MountedWidget {
 
     const compact = this.isCompact;
     const showAxes = config.showGrid && width >= 200;
-    const padL = 2;
-    const padR = showAxes ? (compact ? 32 : 44) : 2;
-    const padT = 6;
-    const padB = showAxes && height > 100 ? 18 : 4;
-    const plotW = Math.max(10, width - padL - padR);
-    const plotH = Math.max(10, height - padT - padB);
+    const fontSize = this.colors.fontSize;
 
     // Shared Y axis, never normalized.
     let lo = Number.POSITIVE_INFINITY;
@@ -576,11 +507,32 @@ class TrendController implements MountedWidget {
     }
     const yMin = this.yRange.min;
     const yMax = this.yRange.max;
+
+    ctx.font = `${fontSize}px ${this.colors.font}`;
+    ctx.textBaseline = "middle";
+    const padL = 2;
+    const padT = Math.ceil(fontSize / 2) + 2;
+    const padB = showAxes && height > 100 ? Math.ceil(fontSize) + 8 : 4;
+    const plotH = Math.max(10, height - padT - padB);
+    // About one Y label every three text lines, so labels never crowd.
+    const tickCount = Math.max(
+      2,
+      Math.min(4, Math.floor(plotH / (fontSize * 3))),
+    );
+    const ticks = niceTicks(yMin, yMax, compact ? 2 : tickCount);
+    const tickLabels = ticks.map((tick) => String(Number(tick.toFixed(6))));
+    // Room on the right for the widest Y label, at the current text size.
+    const padR = showAxes
+      ? Math.ceil(
+          Math.max(
+            0,
+            ...tickLabels.map((label) => ctx.measureText(label).width),
+          ),
+        ) + 10
+      : 2;
+    const plotW = Math.max(10, width - padL - padR);
     const x = (t: number) => padL + ((t - left) / config.windowSec) * plotW;
     const y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
-
-    ctx.font = `10px ${this.colors.font}`;
-    ctx.textBaseline = "middle";
 
     // Threshold bands under everything else.
     const levels = config.thresholds.levels;
@@ -602,15 +554,14 @@ class TrendController implements MountedWidget {
       ctx.lineWidth = 1;
       ctx.fillStyle = this.colors.text;
       ctx.textAlign = "left";
-      for (const tick of niceTicks(yMin, yMax, compact ? 2 : 4)) {
+      ticks.forEach((tick, index) => {
         const ty = Math.round(y(tick)) + 0.5;
         ctx.beginPath();
         ctx.moveTo(padL, ty);
         ctx.lineTo(padL + plotW, ty);
         ctx.stroke();
-        if (showAxes)
-          ctx.fillText(String(Number(tick.toFixed(6))), padL + plotW + 6, ty);
-      }
+        if (showAxes) ctx.fillText(tickLabels[index], padL + plotW + 6, ty);
+      });
       if (padB > 4) {
         const step = timeTickStep(config.windowSec);
         for (let s = 0; s <= config.windowSec; s += step) {
@@ -622,7 +573,11 @@ class TrendController implements MountedWidget {
           ctx.stroke();
           ctx.textAlign =
             s === 0 ? "right" : s + step > config.windowSec ? "left" : "center";
-          ctx.fillText(s === 0 ? "now" : `-${s}s`, tx, padT + plotH + 10);
+          ctx.fillText(
+            s === 0 ? "now" : `-${s}s`,
+            tx,
+            padT + plotH + 4 + fontSize / 2,
+          );
         }
       }
     }
@@ -647,7 +602,7 @@ class TrendController implements MountedWidget {
           const label = level.label
             ? `${level.label} ≤ ${level.value}`
             : `≤ ${level.value}`;
-          ctx.fillText(label, padL + plotW - 4, ly + 9);
+          ctx.fillText(label, padL + plotW - 4, ly + fontSize / 2 + 4);
         }
       }
       ctx.restore();
@@ -659,13 +614,8 @@ class TrendController implements MountedWidget {
     ctx.rect(padL, padT - 4, plotW, plotH + 8);
     ctx.clip();
     const columnSec = config.windowSec / plotW;
-    const highlighted = compact ? null : this.highlighted;
-    const ordered = [...visible].sort(
-      (a, b) =>
-        Number(a.tag.id === highlighted) - Number(b.tag.id === highlighted),
-    );
     const fill = visible.length === 1 && config.fillArea && !bandsOn;
-    for (const entry of ordered) {
+    for (const entry of visible) {
       const latest = entry.buffer.latest;
       if (!latest) continue;
       const raw: TrendPoint[] = reduceToColumns(
@@ -691,7 +641,6 @@ class TrendController implements MountedWidget {
             ctx.lineTo(pts[i][0], pts[i][1]);
         }
       };
-      const dim = highlighted !== null && highlighted !== entry.tag.id;
       if (fill) {
         const gradient = ctx.createLinearGradient(0, padT, 0, padT + plotH);
         gradient.addColorStop(0, `${entry.color}48`);
@@ -704,9 +653,8 @@ class TrendController implements MountedWidget {
         ctx.fillStyle = gradient;
         ctx.fill();
       }
-      ctx.globalAlpha = dim ? 0.18 : 1;
       ctx.strokeStyle = entry.color;
-      ctx.lineWidth = config.lineWidth + (highlighted === entry.tag.id ? 1 : 0);
+      ctx.lineWidth = config.lineWidth;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.beginPath();
@@ -790,12 +738,13 @@ class TrendController implements MountedWidget {
     }
     ctx.restore();
 
+    const measure = this.measureIn(this.tip);
     this.tip.innerHTML =
       `<div class="trend-tip-time">${(g.now - t).toFixed(1)} s ago</div>` +
       rows
         .map(
           ({ entry, value }) =>
-            `<div class="trend-tip-row"><i class="trend-swatch" style="background:${escapeHtml(entry.color)}"></i><span>${escapeHtml(shortName(entry.tag))}</span><b>${escapeHtml(this.formatValue(entry, value))}${entry.tag.unit ? ` ${escapeHtml(String(entry.tag.unit))}` : ""}</b></div>`,
+            `<div class="trend-tip-row"><i class="trend-swatch" style="background:${escapeHtml(entry.color)}"></i><span>${escapeHtml(fitPath(fullName(entry.tag), TIP_NAME_WIDTH, measure))}</span><b>${escapeHtml(this.formatValue(entry, value))}${entry.tag.unit ? ` ${escapeHtml(String(entry.tag.unit))}` : ""}</b></div>`,
         )
         .join("");
     this.tip.hidden = false;
@@ -820,7 +769,7 @@ export const trendWidget = declareInternalCustomElementWidget({
     bindings: [
       {
         key: BINDING_KEY,
-        label: "Variables",
+        label: "Values",
         access: "read",
         dataTypes: [
           "VAR_DATA_TYPE_INTEGER",
@@ -914,11 +863,6 @@ export const trendWidget = declareInternalCustomElementWidget({
         label: "Show Grid & Axes",
         type: "boolean",
       },
-      {
-        key: "showLegend",
-        label: "Show Legend",
-        type: "boolean",
-      },
       DECIMAL_PLACES_FIELD,
     ],
     defaultConfig: {
@@ -932,7 +876,6 @@ export const trendWidget = declareInternalCustomElementWidget({
       thresholdDisplay: "bands",
       yScale: "auto",
       showGrid: true,
-      showLegend: true,
       ...DECIMAL_PLACES_DEFAULT_CONFIG,
       decimalPlaces: 1,
     },

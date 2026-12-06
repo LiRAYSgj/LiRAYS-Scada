@@ -76,7 +76,7 @@
   left: var(--gauge-label-x, 0%);
   top: var(--gauge-label-y, 0%);
   transform: translateY(-50%);
-  font-size: 12px;
+  font-size: var(--widget-font-caption);
   line-height: 1;
   color: var(--text-muted);
   pointer-events: none;

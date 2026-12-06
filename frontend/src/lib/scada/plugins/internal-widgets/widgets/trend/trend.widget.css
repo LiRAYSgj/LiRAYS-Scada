@@ -4,70 +4,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
-}
-
-.trend-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: 10px;
-  min-width: 0;
-}
-
-.trend-range {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.trend-value {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.trend-value small {
-  margin-left: 3px;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.trend-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 2px 12px;
-  overflow: hidden;
-}
-
-.trend-legend-item {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
-  max-width: 100%;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-}
-
-.trend-legend-item[hidden],
-.trend-legend-more[hidden] {
-  display: none;
-}
-
-.trend-legend-item.is-off {
-  opacity: 0.4;
-}
-
-.trend-legend-item.is-off .trend-legend-name {
-  text-decoration: line-through;
+  font-size: var(--widget-font-label);
 }
 
 .trend-swatch {
@@ -77,29 +15,19 @@
   border-radius: 2px;
 }
 
-.trend-legend-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 140px;
-}
-
-.trend-legend-value {
-  display: inline-block;
-  min-width: 6ch;
-  text-align: right;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.trend-legend-unit,
-.trend-legend-more {
-  color: var(--text-muted);
-}
-
 .trend-plot {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
+  /* Axis labels, read by the canvas. */
+  font-size: var(--widget-font-caption);
+}
+
+/* In a running view, a finger on the chart moves the tooltip instead of
+   scrolling; the editor keeps its own touch gestures. */
+.trend-plot.is-runtime {
+  touch-action: none;
 }
 
 .trend-plot canvas {
@@ -115,6 +43,7 @@
   inset: 0;
   display: grid;
   place-items: center;
+  font-size: var(--widget-font-label);
   color: var(--text-muted);
   pointer-events: none;
 }
@@ -125,6 +54,7 @@
 
 .trend-tip {
   position: absolute;
+  font-size: var(--widget-font-label);
   z-index: 3;
   pointer-events: none;
   padding: 5px 8px;
@@ -141,6 +71,7 @@
 }
 
 .trend-tip-time {
+  font-size: var(--widget-font-caption);
   color: var(--text-muted);
   margin-bottom: 2px;
 }
@@ -155,7 +86,7 @@
 .trend-tip-row span {
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 160px;
+  max-width: 240px;
   color: var(--text-muted);
 }
 
