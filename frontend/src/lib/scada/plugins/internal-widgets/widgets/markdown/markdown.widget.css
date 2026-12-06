@@ -111,3 +111,20 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* Live variable values ({{1}}, {{2}}...). */
+.markdown-panel .md-var {
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown-panel .md-var-empty {
+  color: var(--text-muted);
+}
+
+.markdown-panel .md-var-missing {
+  padding: 0 3px;
+  border-radius: 3px;
+  color: #d28e05;
+  background: color-mix(in srgb, #d28e05 16%, transparent);
+  font-family: ui-monospace, monospace;
+}

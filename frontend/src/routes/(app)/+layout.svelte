@@ -69,6 +69,7 @@
     getRegisteredAssetDefinitions,
     resolveAssetDefinition,
   } from "$lib/features/graph/assets/registry";
+  import { renumberConfigTokensAfterRemoval } from "$lib/scada/plugins/binding-tokens";
   import {
     DEFAULT_NODE_PORT_OFFSETS,
     normalizeNodePortOffsets,
@@ -1736,9 +1737,9 @@
   ): void {
     updateNodeData(nodeId, (current) => {
       const currentBindings = { ...(current.bindings ?? {}) };
-      const next = (currentBindings[bindingKey] ?? []).filter(
-        (tag) => tag.id !== tagId,
-      );
+      const prev = currentBindings[bindingKey] ?? [];
+      const removedPosition = prev.findIndex((tag) => tag.id === tagId) + 1;
+      const next = prev.filter((tag) => tag.id !== tagId);
       currentBindings[bindingKey] = next;
 
       const primaryKey = current.primaryBindingKey ?? bindingKey;
@@ -1750,6 +1751,12 @@
         ...current,
         bindings: currentBindings,
         sourceNode,
+        widgetConfig: renumberConfigTokensAfterRemoval(
+          resolveAssetDefinition(current.assetKind).configSchema,
+          current.widgetConfig,
+          bindingKey,
+          removedPosition,
+        ),
       };
     });
   }

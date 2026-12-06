@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { slide } from "svelte/transition";
   import { Trash2 } from "lucide-svelte";
   import { Button } from "$lib/components/Button";
@@ -26,6 +26,7 @@
     parseThresholds,
     sortThresholdLevels,
   } from "$lib/scada/plugins/thresholds";
+  import { bindingToken } from "$lib/scada/plugins/binding-tokens";
   import type {
     GraphAssetDefinition,
     NodePortOffsets,
@@ -229,6 +230,38 @@
       return value;
     }
     return selectedWidgetDefinition?.defaultConfig?.[field.key];
+  }
+
+  /** The text field that shows the variables of `bindingKey` as `{{n}}`, if any. */
+  function tokenFieldFor(bindingKey: string): WidgetConfigFieldSchema | undefined {
+    return activeConfigSchema().find(
+      (field) => field.type === "textarea" && field.tokensFromBinding === bindingKey,
+    );
+  }
+
+  function configTextareaId(field: WidgetConfigFieldSchema): string {
+    return `widget-config-${field.key}`;
+  }
+
+  /** Inserts the token of the variable at 1-based `position` at the field's caret. */
+  async function insertToken(
+    field: WidgetConfigFieldSchema,
+    position: number,
+  ): Promise<void> {
+    const textarea = document.getElementById(
+      configTextareaId(field),
+    ) as HTMLTextAreaElement | null;
+    const current = String(getConfigValue(field) ?? "");
+    const start = textarea?.selectionStart ?? current.length;
+    const end = textarea?.selectionEnd ?? start;
+    const token = bindingToken(position);
+    const next = current.slice(0, start) + token + current.slice(end);
+    if (field.maxLength !== undefined && next.length > field.maxLength) return;
+    updateConfigField(field.key, next);
+    await tick();
+    if (!textarea) return;
+    textarea.focus();
+    textarea.setSelectionRange(start + token.length, start + token.length);
   }
 
   function getSelectOptionLabel(
@@ -1019,6 +1052,7 @@
         <div class="space-y-2">
           {#each selectedWidgetDefinition.bindings as binding (binding.key)}
             {@const bindingTags = selectedNodeData.bindings?.[binding.key] ?? []}
+            {@const tokenField = binding.multiple ? tokenFieldFor(binding.key) : undefined}
             <div class="rounded border border-border p-2">
               <div class="mb-1 flex items-center justify-between">
                 <span class="font-medium text-foreground">{binding.label}</span>
@@ -1050,18 +1084,30 @@
                   ondrop={(event) =>
                     onBindingDrop(event, selectedNodeId, binding.key)}
                 >
-                  {#each bindingTags as tag (tag.id)}
-                    <TagsInputTag
-                      value={tag.path || tag.name}
-                      disabled={false}
-                      active={false}
-                      onDelete={() =>
-                        onRemoveTagFromBinding(
-                          selectedNodeId,
-                          binding.key,
-                          tag.id,
-                        )}
-                    />
+                  {#each bindingTags as tag, index (tag.id)}
+                    <div class="flex items-center gap-1">
+                      {#if tokenField}
+                        <button
+                          type="button"
+                          class="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] text-primary hover:bg-primary/30"
+                          title={`Insert ${bindingToken(index + 1)} in ${tokenField.label}`}
+                          onclick={() => insertToken(tokenField, index + 1)}
+                        >
+                          {bindingToken(index + 1)}
+                        </button>
+                      {/if}
+                      <TagsInputTag
+                        value={tag.path || tag.name}
+                        disabled={false}
+                        active={false}
+                        onDelete={() =>
+                          onRemoveTagFromBinding(
+                            selectedNodeId,
+                            binding.key,
+                            tag.id,
+                          )}
+                      />
+                    </div>
                   {/each}
                   {#if bindingTags.length === 0}
                     <span class="px-2 text-xs/relaxed text-muted-foreground">
@@ -1356,6 +1402,7 @@
                 {:else}
                   {#if field.type === "textarea"}
                     <Textarea
+                      id={configTextareaId(field)}
                       class="min-h-24 text-xs"
                       maxlength={field.maxLength}
                       value={String(getConfigValue(field) ?? "")}

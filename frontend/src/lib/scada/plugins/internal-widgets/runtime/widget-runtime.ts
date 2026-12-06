@@ -551,10 +551,23 @@ export function formatTagValue(
   key: string,
   value: TagScalarValue | undefined,
 ): string {
+  return formatValueForTag(data, getBindingTag(data, key), value);
+}
+
+/**
+ * `formatTagValue` for a given variable, for widgets with multiple bindings:
+ * float values get the widget's `decimalPlaces`, integer variables keep their
+ * digits, and non-numeric values are shown as text.
+ */
+export function formatValueForTag(
+  data: PlantAssetNodeData,
+  tag: BoundWidgetTag | undefined,
+  value: TagScalarValue | undefined,
+): string {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return toText(value);
   }
-  if (getBindingTag(data, key)?.dataType === "VAR_DATA_TYPE_INTEGER") {
+  if (tag?.dataType === "VAR_DATA_TYPE_INTEGER") {
     return String(value);
   }
   const configured = Number(
