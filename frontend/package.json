@@ -68,6 +68,7 @@
     "@lirays/scada-proto": "^0.1.4",
     "@xyflow/svelte": "^1.5.1",
     "dotenv": "^17.3.1",
+    "elkjs": "^0.12.2",
     "formsnap": "^2.0.1",
     "lucide-svelte": "^0.577.0",
     "marked": "^14.1.4",

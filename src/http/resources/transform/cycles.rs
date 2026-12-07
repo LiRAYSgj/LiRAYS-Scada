@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::Value;
 
 /// Paths bound in one section (`inputs` or `outputs`) of a transform configuration.
-fn bound_paths<'a>(config: &'a Value, section: &str) -> impl Iterator<Item = &'a str> {
+pub(super) fn bound_paths<'a>(config: &'a Value, section: &str) -> impl Iterator<Item = &'a str> {
     config
         .get(section)
         .and_then(Value::as_object)

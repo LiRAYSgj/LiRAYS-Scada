@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::plugin_instances::{InstanceState, InstanceStatus, PluginKind};
+use super::plugin_instances::{InstanceState, InstanceStatus, PathBindings, PluginKind};
 use crate::{
     http::{AppState, resources::auth::middleware::admin_only},
     inbound::{InboundConnection, InboundPlugin},
@@ -39,6 +39,13 @@ impl PluginKind for InboundConnections {
         config: &Value,
     ) -> Result<Self::Prepared, ConfigError> {
         plugin.create(instance_id, config)
+    }
+
+    fn bindings(plugin: &Self::Plugin, config: &Value) -> PathBindings {
+        PathBindings {
+            reads: Vec::new(),
+            writes: plugin.written_paths(config),
+        }
     }
 
     /// Applies one batch before requesting the next; a source or batch error stops the instance.

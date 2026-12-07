@@ -128,19 +128,21 @@ It owns route-driven mode switches and coordinates all feature modules.
 
 - Toolbar: `PageToolbar` (`Views` plus one button per integrations collection, such as
   `Inbound | Outbound | Transforms`, via `activeSection` and `integrationSections`; the
-  layout loads the collections on mount)
+  layout loads the collections on mount), then `Relations`
 - Left pane: `VariableTree`
 - Right pane:
   - `ViewsListPanel` when route is `/views`
   - View editor (`ViewEditorHeader` + `SvelteFlow` + `GraphInspector`) when `/views/:id`
   - `PluginInstancesPanel` when route is `/integrations/:collection` (see section 8b);
     `/integrations` alone redirects to the first collection
+  - `RelationsPanel` when route is `/relations` (see section 8c); the left pane is
+    hidden with CSS (kept mounted, so the tree keeps its state) to give the map the full width
 - Dialogs: `WorkspaceConfirmDialogs`
 - Namespace modal: `NamespaceBuilder`
 
 ### Mode/state boundaries
 
-- `rightPaneMode`: `views-list | view-editor | integrations` (derived from route)
+- `rightPaneMode`: `views-list | view-editor | integrations | relations` (derived from route)
 - `canvasMode`: `edit | play`
 - `workspaceMode`: `designer | runtime`
 - `canDropToCanvas`: only true in `view-editor + edit`
@@ -325,6 +327,42 @@ If you add async loaders here, follow the same serial pattern.
 - This does not use `sveltekit-superforms`: nested, runtime-defined schemas are
   validated with zod directly in `form-schema.ts`.
 
+## 8c) Relations map
+
+- Feature folder: `src/lib/features/relations/`
+  - `api/relations-api.ts`: `GET /api/relations`, a static snapshot (instances with
+    kind, status and input/output indices, and views with each widget's type, label
+    and variable indices by binding key, all into one `variables` array).
+  - `graph.ts`: pure builders, covered by `graph.spec.ts`:
+    - `buildModel`: turns instances and views into actors (integrations, plus the
+      controls and displays of each view), then writers, readers and orphans per
+      variable. Binding access comes from an `AccessOf` lookup: `RelationsPanel`
+      reads it from the registered widget manifests, so new widgets need no changes
+      here. `write`/`readwrite` bindings make controls (writers only), `read` and
+      unknown bindings make displays.
+    - `buildOverview`: actors and orphan groups ("No known writer", "No known
+      reader", "Not referenced") as nodes; an edge A→B aggregates the variables A
+      writes and B reads. `groupDepth` 1–3 routes edges through namespace folders.
+    - `buildFocus`: neighborhood of an actor or variable up to `hops`, with real
+      variables as nodes, at most `FOCUS_CAP` (6) per side of each actor
+      (shared path segments with the focused variable first, then most connected);
+      the rest collapse into a "+N more" node that keeps their connections.
+    - `reach` (hover highlight) and `actorFlows` (side panel counts).
+  - `layout.ts`: ELK `layered` with orthogonal routing, run in a web worker
+    (`elk-worker.min.js?url`, bundled, no CDN); one worker per mounted panel,
+    terminated on destroy. Inbound, view controls and the orphan sources are layered
+    first; outbound, view displays and No known reader last. Routes become SVG paths with rounded corners.
+  - `components/RelationsPanel.svelte`: owns state (snapshot, view, options, focus
+    trail, selection) and request/layout serials. `RelationsCanvas.svelte` draws plain
+    SVG with pan, wheel zoom and fit (no SvelteFlow: the graph is read-only and ELK
+    already routes the edges); `RelationsSidePanel.svelte` and the virtualized
+    `VariableList.svelte` show details (view nodes also list their widgets and open
+    the view); `RelationsSearch.svelte` finds integrations, views and variable paths.
+- Static by design: the snapshot loads when the section mounts and on Refresh only
+  (no polling, no WebSocket subscriptions, no values). Focus targets are remapped by
+  actor key and path after a refresh or the Show views toggle, since indices change.
+- Colors are theme tokens in `src/routes/layout.css` (`--relations-*`, light and dark).
+
 ## 9) Cross-Cutting Invariants (Do Not Break)
 
 1. Do not store runtime functions in persisted `canvas_json`.
@@ -332,8 +370,9 @@ If you add async loaders here, follow the same serial pattern.
 3. Realtime subscription transitions must clear old IDs before switching views.
 4. In async view/list loaders, stale responses must not overwrite current state.
 5. Keep `/runtime/no-entry` as the fallback for missing runtime entry-point.
-6. Keep `/views`, `/views/[id]` and `/integrations` page files as placeholders unless layout ownership is intentionally redesigned.
+6. Keep `/views`, `/views/[id]`, `/integrations` and `/relations` page files as placeholders unless layout ownership is intentionally redesigned.
 7. Never submit hidden or undeclared plugin config keys; send removed keys as `null` on update.
+8. The relations map never reads values or subscribes; it rebuilds only on entry and Refresh.
 
 ## 10) Open-Source Maintainability Notes
 
@@ -391,5 +430,6 @@ High-value test coverage currently exists for:
 - Tree store/selection/reconcile/server adapter/flatten
 - Namespace builder parser/Monaco helpers
 - Plugin form schema helpers (`plugin-instances/form-schema`)
+- Relations graph builders (`relations/graph`)
 
 When changing behavior in these modules, update existing specs first, then adjust UI integration.

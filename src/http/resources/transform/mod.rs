@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::plugin_instances::{InstanceStatus, PluginKind};
+use super::plugin_instances::{InstanceStatus, PathBindings, PluginKind};
 use crate::{
     http::{AppState, resources::auth::middleware::admin_only},
     plugin_form::{ConfigError, FieldKind, FormField, PluginDescriptor},
@@ -124,6 +124,18 @@ impl PluginKind for Transforms {
         others: &[(String, Value)],
     ) -> Result<(), String> {
         cycles::check(name, config, others)
+    }
+
+    fn bindings(_plugin: &Self::Plugin, config: &Value) -> PathBindings {
+        let section = |name| {
+            cycles::bound_paths(config, name)
+                .map(String::from)
+                .collect()
+        };
+        PathBindings {
+            reads: section("inputs"),
+            writes: section("outputs"),
+        }
     }
 
     fn run(

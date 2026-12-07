@@ -6,6 +6,7 @@ pub mod outbound;
 pub mod patoken;
 pub mod plugin_collections;
 pub mod plugin_instances;
+pub mod relations;
 pub mod static_files;
 pub mod transform;
 pub mod user;

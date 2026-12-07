@@ -22,7 +22,7 @@ use resources::{
     outbound::{self, OutboundConnections},
     patoken, plugin_collections,
     plugin_instances::{self, PluginKind},
-    static_files,
+    relations, static_files,
     transform::{self, Transforms},
     user, views, ws,
 };
@@ -198,6 +198,7 @@ pub async fn run_http_server(
     let app = outbound::mount(app, app_state.clone());
     let app = namespace::mount(app, app_state.clone());
     let app = plugin_collections::mount(app, app_state.clone());
+    let app = relations::mount(app, app_state.clone());
     let app = auth::mount(app);
     let app = docs::mount(app);
     let app = static_files::with_fallback(app).with_state(app_state.clone());

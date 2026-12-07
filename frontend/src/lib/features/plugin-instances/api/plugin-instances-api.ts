@@ -56,7 +56,11 @@ async function request<T>(
   return envelope.data;
 }
 
-async function requestData<T>(path: string, init?: RequestInit): Promise<T> {
+/** Fetches an API envelope and returns its `data`, throwing `PluginInstanceError` on rejection. */
+export async function requestData<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
   const data = await request<T>(path, init);
   if (data === undefined) {
     throw new Error("Invalid server response");

@@ -19,7 +19,7 @@
     username: string;
     authEnabled: boolean;
     showWorkspaceModeSwitch?: boolean;
-    /** Shows the designer section navigation when set: `views` or an integration section id. */
+    /** Shows the designer section navigation when set: `views`, `relations` or an integration section id. */
     activeSection?: string | null;
     /** Until they load, a single Integrations button stands for them. */
     integrationSections?: IntegrationSection[];
@@ -130,11 +130,19 @@
           variant="outline-muted"
           size="sm"
           label="Integrations"
-          selected={activeSection !== "views"}
-          aria-current={activeSection !== "views" ? "page" : undefined}
+          selected={activeSection !== "views" && activeSection !== "relations"}
+          aria-current={activeSection !== "views" && activeSection !== "relations" ? "page" : undefined}
           onclick={() => void goto("/integrations")}
         />
       {/each}
+      <Button
+        variant="outline-muted"
+        size="sm"
+        label="Relations"
+        selected={activeSection === "relations"}
+        aria-current={activeSection === "relations" ? "page" : undefined}
+        onclick={() => void goto("/relations")}
+      />
     </nav>
   {/if}
 
