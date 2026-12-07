@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::plugin_instances::{InstanceStatus, PluginKind};
+use super::plugin_instances::{InstanceStatus, PathBindings, PluginKind};
 use crate::{
     http::{AppState, resources::auth::middleware::admin_only},
     outbound::OutboundPlugin,
@@ -82,6 +82,21 @@ impl PluginKind for OutboundConnections {
         config: &Value,
     ) -> Result<Self::Prepared, ConfigError> {
         runner::prepare(plugin, instance_id, config)
+    }
+
+    fn bindings(_plugin: &Self::Plugin, config: &Value) -> PathBindings {
+        let reads = config
+            .get("variables")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect();
+        PathBindings {
+            reads,
+            writes: Vec::new(),
+        }
     }
 
     fn run(

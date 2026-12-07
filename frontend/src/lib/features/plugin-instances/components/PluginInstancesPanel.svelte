@@ -588,8 +588,6 @@
               </div>
             {:else if summary}
               <div class="mt-0.5 truncate text-xs text-muted-foreground" title={summary}>{summary}</div>
-            {:else}
-              <div class="mt-0.5 text-xs text-muted-foreground">-</div>
             {/if}
           </td>
           <td class="px-6 py-3 align-top">

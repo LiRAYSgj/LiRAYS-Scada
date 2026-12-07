@@ -323,6 +323,15 @@ impl ViewManager {
         })
     }
 
+    pub async fn list_all(&self) -> Result<Vec<View>, sea_orm::DbErr> {
+        let models = ViewEntity::find()
+            .order_by_asc(lower_name())
+            .order_by_asc(model::Column::Id)
+            .all(&self.db)
+            .await?;
+        Ok(models.into_iter().map(Into::into).collect())
+    }
+
     pub async fn get_view(&self, id: &str) -> Result<Option<View>, sea_orm::DbErr> {
         let model = ViewEntity::find_by_id(id.to_string()).one(&self.db).await?;
         Ok(model.map(Into::into))

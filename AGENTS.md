@@ -42,6 +42,7 @@ and **Axum** for HTTP and WebSocket. The Cargo package is named `scada`.
 | `src/transform/` | Compile-time transform traits (`TransformPlugin`, `Transform`), registry, and the built-ins, each behind its own feature: `aggregate`, `linear_scale`, `threshold`, `pid`. |
 | `src/http/resources/transform/` | Transform `PluginKind` (ports, params, trigger), admin routes, the on-change/periodic runner, and cycle detection between transforms. |
 | `src/http/resources/namespace.rs` | Admin namespace queries for forms: variable paths below a folder, filtered by type. |
+| `src/http/resources/relations.rs` | `GET /api/relations`: static lineage snapshot (instance bindings and status, view widget bindings by key, namespace paths and types); never values. |
 | `src/rtdata/pattern.rs` | Namespace path patterns with `*` and `**` wildcards. |
 | `src/db.rs` | Database selection from settings, connection, and portable table helpers. |
 | `src/settings/` | YAML configuration and environment variables; precedence: environment, file, defaults. |
@@ -99,6 +100,13 @@ and **Axum** for HTTP and WebSocket. The Cargo package is named `scada`.
   such as `{target.host}:{target.port}`) names the configuration values that tell
   instances apart in the frontend tables; `PluginManager::new` rejects templates
   that point to missing, secret, or non-scalar fields.
+- The relations map (`/api/relations`) reads only configuration and namespace
+  metadata. Each kind reports read and written paths through `PluginKind::bindings`;
+  inbound plugins whose configuration names their variables override
+  `InboundPlugin::written_paths`, which must not connect or start work. View widgets
+  are read generically from each saved canvas (`assetKind`, `title`, and the paths
+  under each `bindings` key, plus the legacy `sourceNode`); the backend does not know
+  widget manifests, so the frontend classifies bindings as reads or writes.
 
 ## Programming Style
 

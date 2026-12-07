@@ -162,84 +162,8 @@ impl InboundPlugin for SimulatorPlugin {
         _instance_id: &str,
         config: &serde_json::Value,
     ) -> Result<Box<dyn InboundConnection>, ConfigError> {
-        let config: SimulatorInstanceConfig =
-            serde_json::from_value(config.clone()).map_err(|e| e.to_string())?;
-        if config.variables.is_empty() {
-            return Err(ConfigError::at("variables", "Add at least one variable"));
-        }
-        // Expanded path -> index of the configured entry it came from.
-        let mut sources = HashMap::new();
-        let mut variables = Vec::new();
-        for (index, mut variable) in config.variables.into_iter().enumerate() {
-            let field = |key: &str| format!("variables.{index}.{key}");
-            if !variable.min.is_finite() {
-                return Err(ConfigError::at(field("min"), "Must be a finite number"));
-            }
-            if !variable.max.is_finite()
-                || variable.min > variable.max
-                || !(variable.max - variable.min).is_finite()
-            {
-                return Err(ConfigError::at(
-                    field("max"),
-                    "Must be finite and not below min",
-                ));
-            }
-            if !variable.phase_degrees.is_finite() {
-                return Err(ConfigError::at(
-                    field("phase_degrees"),
-                    "Must be a finite number",
-                ));
-            }
-            if variable.waveform == Waveform::Random {
-                if variable.period_ms.is_some() || variable.phase_degrees != 0.0 {
-                    return Err(ConfigError::at(
-                        field("waveform"),
-                        "period_ms and phase_degrees apply only to periodic waveforms",
-                    ));
-                }
-            } else if !variable.period_ms.is_some_and(|period| period > 0) {
-                return Err(ConfigError::at(
-                    field("period_ms"),
-                    "A positive period is required",
-                ));
-            }
-            let pattern = std::mem::take(&mut variable.path);
-            let remaining = MAX_SIMULATED_VARIABLES.saturating_sub(variables.len());
-            let paths = expand_path_pattern(&pattern, remaining)
-                .map_err(|error| ConfigError::at(field("path"), error))?;
-            for path in paths {
-                if path.contains('\0') || path != crate::rtdata::utils::normalize_path(&path) {
-                    return Err(ConfigError::at(
-                        field("path"),
-                        format!("Invalid namespace path: {path:?}"),
-                    ));
-                }
-                if sources.insert(path.clone(), index).is_some() {
-                    return Err(ConfigError::at(
-                        field("path"),
-                        format!("Duplicate variable path: {path}"),
-                    ));
-                }
-                variables.push(VariableConfig {
-                    path,
-                    ..variable.clone()
-                });
-            }
-        }
-        for path in sources.keys() {
-            let mut parent = path.as_str();
-            while let Some((prefix, _)) = parent.rsplit_once('/') {
-                if let Some(parent_index) = sources.get(prefix) {
-                    return Err(ConfigError::at(
-                        format!("variables.{parent_index}.path"),
-                        format!("A variable cannot also be the parent folder of {path}"),
-                    ));
-                }
-                parent = prefix;
-            }
-        }
-        let interval = config
-            .simulator
+        let (simulator, variables) = expand_config(config)?;
+        let interval = simulator
             .create_interval()
             .map_err(|error| ConfigError::at("interval_ms", error))?;
         let mut by_path: Vec<usize> = (0..variables.len()).collect();
@@ -252,6 +176,100 @@ impl InboundPlugin for SimulatorPlugin {
             started_at: None,
         }))
     }
+
+    fn written_paths(&self, config: &serde_json::Value) -> Vec<String> {
+        expand_config(config)
+            .map(|(_, variables)| {
+                variables
+                    .into_iter()
+                    .map(|variable| variable.path)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Validates an instance configuration and expands its path patterns into one entry per variable.
+fn expand_config(
+    config: &serde_json::Value,
+) -> Result<(SimulatorConfig, Vec<VariableConfig>), ConfigError> {
+    let config: SimulatorInstanceConfig =
+        serde_json::from_value(config.clone()).map_err(|e| e.to_string())?;
+    if config.variables.is_empty() {
+        return Err(ConfigError::at("variables", "Add at least one variable"));
+    }
+    // Expanded path -> index of the configured entry it came from.
+    let mut sources = HashMap::new();
+    let mut variables = Vec::new();
+    for (index, mut variable) in config.variables.into_iter().enumerate() {
+        let field = |key: &str| format!("variables.{index}.{key}");
+        if !variable.min.is_finite() {
+            return Err(ConfigError::at(field("min"), "Must be a finite number"));
+        }
+        if !variable.max.is_finite()
+            || variable.min > variable.max
+            || !(variable.max - variable.min).is_finite()
+        {
+            return Err(ConfigError::at(
+                field("max"),
+                "Must be finite and not below min",
+            ));
+        }
+        if !variable.phase_degrees.is_finite() {
+            return Err(ConfigError::at(
+                field("phase_degrees"),
+                "Must be a finite number",
+            ));
+        }
+        if variable.waveform == Waveform::Random {
+            if variable.period_ms.is_some() || variable.phase_degrees != 0.0 {
+                return Err(ConfigError::at(
+                    field("waveform"),
+                    "period_ms and phase_degrees apply only to periodic waveforms",
+                ));
+            }
+        } else if !variable.period_ms.is_some_and(|period| period > 0) {
+            return Err(ConfigError::at(
+                field("period_ms"),
+                "A positive period is required",
+            ));
+        }
+        let pattern = std::mem::take(&mut variable.path);
+        let remaining = MAX_SIMULATED_VARIABLES.saturating_sub(variables.len());
+        let paths = expand_path_pattern(&pattern, remaining)
+            .map_err(|error| ConfigError::at(field("path"), error))?;
+        for path in paths {
+            if path.contains('\0') || path != crate::rtdata::utils::normalize_path(&path) {
+                return Err(ConfigError::at(
+                    field("path"),
+                    format!("Invalid namespace path: {path:?}"),
+                ));
+            }
+            if sources.insert(path.clone(), index).is_some() {
+                return Err(ConfigError::at(
+                    field("path"),
+                    format!("Duplicate variable path: {path}"),
+                ));
+            }
+            variables.push(VariableConfig {
+                path,
+                ..variable.clone()
+            });
+        }
+    }
+    for path in sources.keys() {
+        let mut parent = path.as_str();
+        while let Some((prefix, _)) = parent.rsplit_once('/') {
+            if let Some(parent_index) = sources.get(prefix) {
+                return Err(ConfigError::at(
+                    format!("variables.{parent_index}.path"),
+                    format!("A variable cannot also be the parent folder of {path}"),
+                ));
+            }
+            parent = prefix;
+        }
+    }
+    Ok((config.simulator, variables))
 }
 
 /// Expand range and option brackets in each path segment, using the namespace
@@ -479,17 +497,20 @@ mod tests {
 
     #[tokio::test]
     async fn path_patterns_expand_into_folders_and_variables_sharing_config() {
-        let mut source = SimulatorPlugin
-            .create(
-                "test",
-                &json!({"variables":[
-                    {"path":"/plant/line[1:2]/ramp[1:3]","waveform":"ramp","period_ms":1000,"phase_degrees":90,"min":0,"max":100},
-                    {"path":"/plant/pump[A, B]/temp","min":5,"max":5}
-                ]}),
-            )
-            .unwrap();
+        let config = json!({"variables":[
+            {"path":"/plant/line[1:2]/ramp[1:3]","waveform":"ramp","period_ms":1000,"phase_degrees":90,"min":0,"max":100},
+            {"path":"/plant/pump[A, B]/temp","min":5,"max":5}
+        ]});
+        let mut source = SimulatorPlugin.create("test", &config).unwrap();
         let batch = source.next_batch().await.unwrap();
         let paths: Vec<_> = batch.values.iter().map(|v| v.var_id.as_str()).collect();
+        // The relations map learns the same paths from the configuration alone.
+        assert_eq!(SimulatorPlugin.written_paths(&config), paths);
+        assert!(
+            SimulatorPlugin
+                .written_paths(&json!({"variables":[]}))
+                .is_empty()
+        );
         assert_eq!(
             paths,
             [

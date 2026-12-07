@@ -327,6 +327,26 @@ calls it after a failed computation. Register factories in `builtin_plugins()`.
 `GET /api/namespace/variables?under=/plant&types=float,integer` (admin only) lists the
 paths of the variables below a folder, at any depth, optionally filtered by type.
 
+## Relations map
+
+The **Relations** section of the designer draws which variables each inbound
+connection, transform and outbound connection reads and writes, and which variables
+the widgets of each view show or set: a view appears as its controls (widgets with
+`write` or `readwrite` bindings, sources like inbound connections) and its displays
+(`read` bindings, consumers like outbound connections). The access comes from each
+widget manifest, so new widgets need no changes to the map. Orphan groups only claim
+what the configuration shows, since SDK clients and scripts are invisible to it:
+**No known writer**, **No known reader**, and **Not referenced**. The map is
+conceptual and static: `GET /api/relations` (admin only) builds it from saved
+configurations, view canvases, instance status and namespace metadata, never from
+values, and the UI only requests it when the section opens or on **Refresh**.
+
+Each kind reports its paths through `PluginKind::bindings`: transforms their bound
+ports, outbound connections their `variables` patterns (resolved against the
+namespace), and inbound connections `InboundPlugin::written_paths`, which returns
+nothing by default. An inbound plugin whose configuration names its variables
+should override it (the simulator expands its path patterns) so its outputs appear.
+
 ## Plugin configuration forms
 
 The UI manages instances under **Integrations** without plugin-specific code.

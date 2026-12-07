@@ -41,6 +41,13 @@ pub trait InboundPlugin: Send + Sync {
     fn descriptor(&self) -> PluginDescriptor {
         PluginDescriptor::new(self.kind())
     }
+
+    /// Canonical paths an instance with this configuration writes, as far as the
+    /// configuration alone tells, for the relations map. Must not connect or start work;
+    /// an invalid configuration or a source that discovers its paths at runtime yields none.
+    fn written_paths(&self, _config: &Value) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 pub fn builtin_plugins() -> Vec<Arc<dyn InboundPlugin>> {

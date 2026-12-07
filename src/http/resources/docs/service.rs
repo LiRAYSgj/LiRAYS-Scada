@@ -9,6 +9,7 @@ use crate::http::resources::namespace;
 use crate::http::resources::outbound::service as outbound;
 use crate::http::resources::plugin_collections;
 use crate::http::resources::plugin_instances;
+use crate::http::resources::relations;
 use crate::http::resources::transform::service as transform;
 use crate::http::resources::views::service as views;
 
@@ -20,6 +21,7 @@ use crate::http::resources::views::service as views;
         outbound::plugins, outbound::list, outbound::get, outbound::create, outbound::update, outbound::delete,
         namespace::variables,
         plugin_collections::list,
+        relations::snapshot,
         views::get_all_views,
         views::get_view,
         views::create_view,
@@ -38,6 +40,7 @@ use crate::http::resources::views::service as views;
             crate::http::ApiResponseViewPage,
             plugin_instances::InstanceInput, plugin_instances::InstanceUpdate, plugin_instances::InstanceInfo, plugin_instances::InstanceStatus, plugin_instances::InstanceState,
             plugin_instances::PluginCollection, crate::plugin_form::PluginDescriptor,
+            relations::RelationsSnapshot, relations::RelationInstance, relations::RelationVariable, relations::RelationView, relations::RelationWidget, relations::InstanceKind, crate::plugin_form::VariableType,
             crate::http::ApiResponseEmpty
         )
     ),
@@ -48,6 +51,7 @@ use crate::http::resources::views::service as views;
         (name = "Outbound", description = "Admin-only outbound connections and compiled plugins"),
         (name = "Namespace", description = "Admin-only namespace queries for configuration forms"),
         (name = "Plugin collections", description = "Admin-only instance collections and plugin configuration forms"),
+        (name = "Relations", description = "Admin-only data lineage between integrations and variables, from static configuration"),
         (name = "Views", description = "Canvas views CRUD")
     )
 )]
@@ -141,6 +145,7 @@ mod tests {
         assert!(document["paths"]["/api/transforms"]["post"].is_object());
         assert!(document["paths"]["/api/namespace/variables"]["get"].is_object());
         assert!(document["paths"]["/api/plugin-collections"]["get"].is_object());
+        assert!(document["paths"]["/api/relations"]["get"].is_object());
         assert!(document["components"]["securitySchemes"]["bearerAuth"].is_object());
     }
 }

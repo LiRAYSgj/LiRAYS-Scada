@@ -66,6 +66,12 @@ pub trait PluginKind: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Namespace paths an instance reads and writes according to its saved configuration,
+    /// used for the relations map. Never called on a running instance's state.
+    fn bindings(_plugin: &Self::Plugin, _config: &Value) -> PathBindings {
+        PathBindings::default()
+    }
+
     /// Runs until `cancel` fires, reporting through `status`. Returning while the
     /// state is still `running` is reported as an unexpected termination.
     fn run(
@@ -86,6 +92,23 @@ pub(super) fn drain_events(
         batches.push(batch);
     }
     batches
+}
+
+/// Paths an instance reads and writes. Entries may be path patterns (`*`, `**`), which
+/// match existing variables; exact paths count even before their variable exists.
+#[derive(Default)]
+pub struct PathBindings {
+    pub reads: Vec<String>,
+    pub writes: Vec<String>,
+}
+
+/// An instance's runtime status and path bindings, for the relations map.
+pub struct InstanceBindings {
+    pub id: String,
+    pub name: String,
+    pub plugin_type: String,
+    pub status: InstanceStatus,
+    pub bindings: PathBindings,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -480,8 +503,8 @@ impl<K: PluginKind> PluginManager<K> {
         }
     }
 
-    fn info(&self, row: Row, runtime: &Runtime) -> Result<InstanceInfo, InstanceError> {
-        let status = match runtime.tasks.get(&row.id) {
+    fn status(row: &Row, runtime: &Runtime) -> InstanceStatus {
+        match runtime.tasks.get(&row.id) {
             Some(task) => {
                 let mut status = task.status.borrow().clone();
                 if matches!(status.state, InstanceState::Running)
@@ -502,7 +525,11 @@ impl<K: PluginKind> PluginManager<K> {
                 },
                 last_error: None,
             },
-        };
+        }
+    }
+
+    fn info(&self, row: Row, runtime: &Runtime) -> Result<InstanceInfo, InstanceError> {
+        let status = Self::status(&row, runtime);
         let mut config = serde_json::from_str(&row.config_json)
             .map_err(|e| InstanceError::Database(DbErr::Custom(e.to_string())))?;
         if let Some(fields) = self
@@ -529,6 +556,32 @@ impl<K: PluginKind> PluginManager<K> {
             .into_iter()
             .map(|row| self.info(row, &runtime))
             .collect()
+    }
+
+    /// Status snapshot and path bindings of every instance. Instances whose plugin is not
+    /// compiled in or whose stored configuration does not parse have no bindings.
+    pub async fn bindings(&self) -> Result<Vec<InstanceBindings>, InstanceError> {
+        let runtime = self.runtime.lock().await;
+        let rows = self.find_all().await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let status = Self::status(&row, &runtime);
+                let bindings = self
+                    .plugins
+                    .get(row.plugin_type.as_str())
+                    .zip(serde_json::from_str::<Value>(&row.config_json).ok())
+                    .map(|(plugin, config)| K::bindings(plugin, &config))
+                    .unwrap_or_default();
+                InstanceBindings {
+                    id: row.id,
+                    name: row.name,
+                    plugin_type: row.plugin_type,
+                    status,
+                    bindings,
+                }
+            })
+            .collect())
     }
 
     pub async fn get(&self, id: &str) -> Result<InstanceInfo, InstanceError> {

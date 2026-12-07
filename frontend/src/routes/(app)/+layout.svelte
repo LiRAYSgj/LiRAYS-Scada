@@ -25,6 +25,7 @@
   import GraphInspector from "$lib/features/workspace/components/GraphInspector.svelte";
   import PageToolbar from "$lib/features/workspace/components/PageToolbar.svelte";
   import PluginInstancesPanel from "$lib/features/plugin-instances/components/PluginInstancesPanel.svelte";
+  import RelationsPanel from "$lib/features/relations/components/RelationsPanel.svelte";
   import { listPluginCollections } from "$lib/features/plugin-instances/api/plugin-instances-api";
   import {
     TREE_PATH_DRAG_MIME,
@@ -207,10 +208,19 @@
   const isIntegrationsRoute = $derived(
     $page.url.pathname === "/integrations" || $page.url.pathname.startsWith("/integrations/"),
   );
+  const isRelationsRoute = $derived($page.url.pathname === "/relations");
   const rightPaneMode = $derived(
-    isIntegrationsRoute ? "integrations" : routeViewId ? "view-editor" : "views-list",
+    isIntegrationsRoute
+      ? "integrations"
+      : isRelationsRoute
+        ? "relations"
+        : routeViewId
+          ? "view-editor"
+          : "views-list",
   );
-  let previousRightPaneMode = $state<"views-list" | "view-editor" | "integrations" | null>(null);
+  let previousRightPaneMode = $state<
+    "views-list" | "view-editor" | "integrations" | "relations" | null
+  >(null);
   const routeCollectionId = $derived($page.params.collection ?? null);
   let integrationSections = $state<{ id: string; label: string }[]>([]);
   let canvasMode = $state<CanvasMode>("edit");
@@ -2583,7 +2593,11 @@
     authEnabled={data.authEnabled ?? true}
     onSelectWorkspaceMode={(mode) => void navigateWorkspaceMode(mode)}
     onToggleTheme={toggleTheme}
-    activeSection={rightPaneMode === "integrations" ? (routeCollectionId ?? "integrations") : "views"}
+    activeSection={rightPaneMode === "integrations"
+      ? (routeCollectionId ?? "integrations")
+      : rightPaneMode === "relations"
+        ? "relations"
+        : "views"}
     {integrationSections}
     {username}
   />
@@ -2674,6 +2688,8 @@
     >
       {#if rightPaneMode === "integrations"}
         <PluginInstancesPanel collectionId={routeCollectionId} />
+      {:else if rightPaneMode === "relations"}
+        <RelationsPanel />
       {:else if rightPaneMode === "views-list"}
         <ViewsListPanel
           {views}
