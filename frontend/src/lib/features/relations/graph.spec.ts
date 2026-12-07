@@ -88,21 +88,12 @@ describe("buildOverview", () => {
     const graph = buildOverview(model, { showOrphans: true, groupDepth: 1 });
     const folder = graph.nodes.find((n) => n.id === "f:/a");
     expect(folder?.vars).toEqual([0, 1]);
-    expect(folder?.subtitle).toBe("2 variables");
     expect(edge(graph, "a:0", "f:/a")?.vars).toEqual([0, 1]);
     expect(edge(graph, "f:/a", "a:1")?.vars).toEqual([0, 1]);
     expect(edge(graph, "f:/a", "a:2")?.vars).toEqual([0]);
     expect(edge(graph, "a:0", "a:1")).toBeUndefined();
     // A top-level variable belongs to the root folder.
     expect(graph.nodes.find((n) => n.id === "f:/")).toBeUndefined();
-  });
-
-  it("marks instances without connections", () => {
-    const lonely = buildModel(snapshot(["/x"], [["outbound", "idle", [], []]]));
-    const graph = buildOverview(lonely, { showOrphans: true, groupDepth: 0 });
-    expect(graph.nodes.find((n) => n.id === "a:0")?.subtitle).toContain(
-      "no connections",
-    );
   });
 });
 
@@ -203,13 +194,13 @@ describe("views", () => {
     const [controls, displays] = model.actors.slice(3);
     expect(controls).toMatchObject({
       kind: "control",
-      name: "Boiler · controls",
+      name: "Boiler",
       inputs: [],
       outputs: [2, 4],
     });
     expect(displays).toMatchObject({
       kind: "display",
-      name: "Boiler · displays",
+      name: "Boiler",
       inputs: [0, 1, 3, 5],
       outputs: [],
     });
@@ -231,11 +222,9 @@ describe("views", () => {
     });
     expect(graph.nodes.find((n) => n.id === "a:3")).toMatchObject({
       layer: "first",
-      subtitle: "2 widgets",
     });
     expect(graph.nodes.find((n) => n.id === "a:4")).toMatchObject({
       layer: "last",
-      subtitle: "3 widgets",
     });
     expect(edge(graph, "a:3", "a:1")?.vars).toEqual([4]);
     expect(edge(graph, "a:1", "a:4")?.vars).toEqual([3]);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { Maximize, Minus, Plus } from "lucide-svelte";
   import type { PluginInstanceState } from "$lib/features/plugin-instances/types";
   import { formatCount, KIND_COLORS, reach } from "../graph";
@@ -14,9 +15,11 @@
     busy: boolean;
     onSelect: (selection: Selection | null) => void;
     onOpen: (node: GraphNode) => void;
+    /** Controls floating over the top-left corner. */
+    overlay?: Snippet;
   }
 
-  let { graph, states, selection, scaleSingleEdges, busy, onSelect, onOpen }: Props = $props();
+  let { graph, states, selection, scaleSingleEdges, busy, onSelect, onOpen, overlay }: Props = $props();
 
   const STRIPE = 28;
   const MIN_ZOOM = 0.15;
@@ -64,7 +67,7 @@
     return {
       x: hoveredEdge.x,
       y: hoveredEdge.y,
-      text: `${byId.get(edge.source)?.title} → ${byId.get(edge.target)?.title} · ${formatCount(count)} variable${count === 1 ? "" : "s"}`,
+      text: `${byId.get(edge.source)?.title} → ${byId.get(edge.target)?.title}: ${formatCount(count)} variable${count === 1 ? "" : "s"}`,
     };
   });
 
@@ -90,17 +93,21 @@
     const y1 = Math.max(...graph.nodes.map((n) => n.y + n.height)) + margin;
     const k = Math.max(MIN_ZOOM, Math.min(1.2, width / (x1 - x0), height / (y1 - y0)));
     view = { k, x: (width - (x1 - x0) * k) / 2 - x0 * k, y: (height - (y1 - y0) * k) / 2 - y0 * k };
+    fitted = true;
   }
 
   function zoomAt(factor: number, cx: number, cy: number): void {
     const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.k * factor));
     view = { k, x: cx - ((cx - view.x) * k) / view.k, y: cy - ((cy - view.y) * k) / view.k };
+    fitted = false;
   }
 
-  // Fit once per new layout; resizing the panel keeps the user's pan and zoom.
+  // Fit each new layout, and again on resize (such as hiding the inspector) unless the
+  // user has panned or zoomed since.
   let fittedGraph: PositionedGraph | null = null;
+  let fitted = false;
   $effect(() => {
-    if (graph !== fittedGraph && width > 0 && height > 0) {
+    if (width > 0 && height > 0 && (graph !== fittedGraph || fitted)) {
       fittedGraph = graph;
       fit();
     }
@@ -133,7 +140,10 @@
       dragging = true;
       svg?.setPointerCapture(event.pointerId);
     }
-    if (dragged) view = { ...view, x: drag.viewX + dx, y: drag.viewY + dy };
+    if (dragged) {
+      view = { ...view, x: drag.viewX + dx, y: drag.viewY + dy };
+      fitted = false;
+    }
   }
 
   function onPointerUp(): void {
@@ -273,8 +283,7 @@
                 stroke={color}
                 stroke-width="1.4"
               />
-              <text class="mono title" x="34" y={node.height / 2 - 2}>{clipStart(node.title, 24)}</text>
-              <text class="subtitle" x="34" y={node.height / 2 + 12}>{node.subtitle}</text>
+              <text class="mono title" x="34" y={node.height / 2 + 4}>{clipStart(node.title, 24)}</text>
             {:else}
               {@const textX = icon ? STRIPE + 10 : 16}
               {#if icon}
@@ -293,9 +302,11 @@
                 class="title strong"
                 class:muted={state === "stopped" || state === "disabled"}
                 x={textX}
-                y={node.height / 2 - 3}>{clipEnd(node.title, 26)}</text
+                y={node.subtitle ? node.height / 2 - 3 : node.height / 2 + 4}>{clipEnd(node.title, 26)}</text
               >
-              <text class="subtitle" x={textX} y={node.height / 2 + 13}>{clipEnd(node.subtitle, 34)}</text>
+              {#if node.subtitle}
+                <text class="subtitle" x={textX} y={node.height / 2 + 13}>{clipEnd(node.subtitle, 34)}</text>
+              {/if}
             {/if}
           </g>
         {/each}
@@ -309,6 +320,12 @@
       style={`left:${tooltip.x}px;top:${tooltip.y}px`}
     >
       {tooltip.text}
+    </div>
+  {/if}
+
+  {#if overlay}
+    <div class="absolute top-3 right-3 left-3 z-10">
+      {@render overlay()}
     </div>
   {/if}
 

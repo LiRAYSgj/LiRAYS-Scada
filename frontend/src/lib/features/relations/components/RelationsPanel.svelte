@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { RefreshCw } from "lucide-svelte";
+  import { Minus, Plus, RefreshCw, SlidersHorizontal, TriangleAlert } from "lucide-svelte";
   import { Button } from "$lib/components/Button";
   import * as Card from "$lib/components/ui/card";
   import { Checkbox } from "$lib/components/ui/checkbox";
@@ -14,7 +14,6 @@
     buildModel,
     buildOverview,
     FOCUS_CAP,
-    formatCount,
     plural,
     variableNodeId,
     type RelationsModel,
@@ -35,7 +34,6 @@
   let model = $state.raw<RelationsModel | null>(null);
   let loading = $state(false);
   let loadError = $state("");
-  let generatedAt = $state<Date | null>(null);
   let loadSerial = 0;
 
   let focusView = $state(false);
@@ -44,6 +42,9 @@
   let grouped = $state(false);
   let groupDepth = $state(2);
   let hops = $state(2);
+  let optionsOpen = $state(false);
+  let inspectorVisible = $state(true);
+  let optionsBox = $state<HTMLElement | null>(null);
   let trail = $state<FocusTarget[]>([]);
   let selection = $state<Selection | null>(null);
 
@@ -70,11 +71,6 @@
       ),
     );
   });
-  const generatedLabel = $derived(
-    generatedAt
-      ? `Generated at ${generatedAt.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}`
-      : "",
-  );
 
   // The graph is a snapshot of static configuration: built on entry and on Refresh, never live.
   async function load(): Promise<void> {
@@ -85,7 +81,6 @@
       const snapshot = await fetchRelations();
       if (serial !== loadSerial) return;
       rebuild(snapshot);
-      generatedAt = new Date();
     } catch (error) {
       if (serial === loadSerial) loadError = error instanceof Error ? error.message : String(error);
     } finally {
@@ -179,6 +174,158 @@
   });
 </script>
 
+<svelte:window
+  onpointerdown={(event) => {
+    if (optionsOpen && !optionsBox?.contains(event.target as Node)) optionsOpen = false;
+  }}
+  onkeydown={(event) => {
+    if (event.key === "Escape") optionsOpen = false;
+  }}
+/>
+
+{#snippet overlay()}
+  {@const current = model}
+  {@const box = "rounded-md border border-border bg-card text-xs text-foreground shadow-sm"}
+  <div class="flex flex-wrap items-start gap-2">
+    <div class="relative" bind:this={optionsBox}>
+      <button
+        type="button"
+        class="{box} flex size-8 items-center justify-center hover:bg-muted"
+        class:bg-muted={optionsOpen}
+        title="Display options"
+        aria-label="Display options"
+        aria-expanded={optionsOpen}
+        onclick={() => (optionsOpen = !optionsOpen)}
+      >
+        <SlidersHorizontal class="size-4" />
+      </button>
+      {#if optionsOpen}
+        <div class="{box} absolute top-9 left-0 flex w-56 flex-col gap-2 p-3">
+          <label class="flex cursor-pointer items-center gap-2">
+            <Checkbox
+              bind:checked={showViews}
+              onCheckedChange={(checked) => {
+                if (model) rebuild(model.snapshot, checked);
+              }}
+            />
+            Show views
+          </label>
+          {#if !focusView}
+            <label class="flex cursor-pointer items-center gap-2">
+              <Checkbox bind:checked={showOrphans} onCheckedChange={() => (selection = null)} />
+              Show orphans
+            </label>
+            <label class="flex cursor-pointer items-center gap-2">
+              <Checkbox bind:checked={grouped} onCheckedChange={() => (selection = null)} />
+              Group by folder
+            </label>
+            {#if grouped}
+              <div class="flex items-center gap-1 pl-6" role="group" aria-label="Folder level">
+                {#each [1, 2, 3] as level (level)}
+                  <Button
+                    variant="outline-muted"
+                    size="sm"
+                    label={`Level ${level}`}
+                    selected={groupDepth === level}
+                    onclick={() => {
+                      groupDepth = level;
+                      selection = null;
+                    }}
+                  />
+                {/each}
+              </div>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    {#if current && focusView && focus}
+      <div
+        class="{box} flex h-8 items-center"
+        title={`How many steps upstream and downstream of the focused item to show. Each node shows at most ${FOCUS_CAP} variables per side; the rest are grouped.`}
+      >
+        <span class="px-2 text-muted-foreground">Depth</span>
+        <button
+          type="button"
+          class="flex h-full w-7 items-center justify-center border-l border-border hover:bg-muted disabled:opacity-40"
+          aria-label="Less depth"
+          disabled={hops <= 1}
+          onclick={() => {
+            hops -= 1;
+            selection = null;
+          }}><Minus class="size-3.5" /></button
+        >
+        <span class="w-6 text-center font-semibold">{hops}</span>
+        <button
+          type="button"
+          class="flex h-full w-7 items-center justify-center border-l border-border hover:bg-muted disabled:opacity-40"
+          aria-label="More depth"
+          disabled={hops >= 4}
+          onclick={() => {
+            hops += 1;
+            selection = null;
+          }}><Plus class="size-3.5" /></button
+        >
+      </div>
+      <nav class="{box} flex min-h-8 max-w-full flex-wrap items-center gap-1.5 px-2 py-1" aria-label="Focus history">
+        {#each trail as target, position (position)}
+          {#if position > 0}<span class="text-muted-foreground" aria-hidden="true">›</span>{/if}
+          <button
+            type="button"
+            class="max-w-[220px] truncate rounded-full border bg-muted/40 px-2.5 py-px {position === trail.length - 1
+              ? 'border-primary text-primary'
+              : 'border-border text-foreground'}"
+            title={targetLabel(target)}
+            onclick={() => {
+              trail = trail.slice(0, position + 1);
+              selection = {
+                type: "node",
+                id: target.type === "variable" ? variableNodeId(target.index) : actorNodeId(target.index),
+              };
+            }}>{targetLabel(target)}</button
+          >
+        {/each}
+      </nav>
+    {:else if current && focusView}
+      <div class="{box} flex max-w-full flex-wrap items-center gap-2 px-3 py-1.5">
+        <span class="text-muted-foreground"
+          >Search for a variable, integration or view, or double-click a node in the overview.</span
+        >
+        {#each current.actors.slice(0, 4) as actor, index (actor.key)}
+          <Button variant="outline" size="sm" label={actor.name} onclick={() => focusOn({ type: "actor", index })} />
+        {/each}
+      </div>
+    {/if}
+
+    {#if current}
+      {@const warnings = [
+        ...current.snapshot.views
+          .filter((view) => view.error)
+          .map((view) => `View "${view.name}" could not be read: ${view.error}`),
+        ...(current.unknownBindings > 0
+          ? [
+              `${plural(current.unknownBindings, "widget binding")} of an unregistered widget type or key; they count as reads.`,
+            ]
+          : []),
+      ]}
+      {#if warnings.length > 0}
+        <span
+          class="{box} flex size-8 items-center justify-center text-amber-600 dark:text-amber-400"
+          role="img"
+          aria-label={warnings.join(" ")}
+          title={warnings.join("\n")}
+        >
+          <TriangleAlert class="size-4" />
+        </span>
+      {/if}
+    {/if}
+    {#if layoutError}
+      <span class="{box} px-2 py-1.5 text-destructive">Layout failed: {layoutError}</span>
+    {/if}
+  </div>
+{/snippet}
+
 <Card.Root class="flex h-full flex-col gap-0 rounded-md border-border py-0">
   <Card.Header class="border-b border-border py-4">
     <div class="flex flex-wrap items-start justify-between gap-4">
@@ -196,10 +343,6 @@
           />
           <Button variant="outline-muted" label="Focus" selected={focusView} onclick={() => setFocusView(true)} />
         </div>
-        <RelationsSearch {model} onPick={focusOn} />
-        {#if generatedLabel}
-          <span class="text-xs whitespace-nowrap text-muted-foreground">{generatedLabel}</span>
-        {/if}
         <Button
           variant="outline"
           icon={RefreshCw}
@@ -209,129 +352,12 @@
           title="Rebuild the map from the current configuration"
           onclick={() => void load()}
         />
+        <RelationsSearch {model} onPick={focusOn} />
       </div>
     </div>
   </Card.Header>
 
-  <div
-    class="flex min-h-11 flex-wrap items-center gap-3.5 border-b border-border px-6 py-2 text-xs text-muted-foreground"
-  >
-    {#if model && !focusView}
-      {@const counts = [
-        [model.snapshot.variables.length, "variables"],
-        [model.snapshot.instances.length, "integrations"],
-        [model.snapshot.views.length, "views"],
-        [model.orphans.no_reader.length, "no known reader"],
-        [model.orphans.no_writer.length, "no known writer"],
-        [model.orphans.unused.length, "not referenced"],
-      ] as const}
-      {@const unreadable = model.snapshot.views.filter((view) => view.error)}
-      {#each counts as [count, label] (label)}
-        <span><b class="font-semibold text-foreground">{formatCount(count)}</b> {label}</span>
-      {/each}
-      {#if unreadable.length > 0}
-        <span
-          class="text-amber-600 dark:text-amber-400"
-          title={unreadable.map((view) => `${view.name}: ${view.error}`).join("\n")}
-          >{plural(unreadable.length, "view")} could not be read</span
-        >
-      {/if}
-      {#if model.unknownBindings > 0}
-        <span
-          class="text-amber-600 dark:text-amber-400"
-          title="Their widget type or binding is not registered; they count as reads"
-          >{plural(model.unknownBindings, "unknown widget binding")}</span
-        >
-      {/if}
-      <span class="flex-1"></span>
-      <label class="flex cursor-pointer items-center gap-1.5">
-        <Checkbox
-          bind:checked={showViews}
-          onCheckedChange={(checked) => {
-            if (model) rebuild(model.snapshot, checked);
-          }}
-        />
-        Show views
-      </label>
-      <label class="flex cursor-pointer items-center gap-1.5">
-        <Checkbox bind:checked={showOrphans} onCheckedChange={() => (selection = null)} />
-        Show orphans
-      </label>
-      <label class="flex cursor-pointer items-center gap-1.5">
-        <Checkbox bind:checked={grouped} onCheckedChange={() => (selection = null)} />
-        Group by folder
-      </label>
-      {#if grouped}
-        <div class="flex items-center gap-1" role="group" aria-label="Folder level">
-          {#each [1, 2, 3] as level (level)}
-            <Button
-              variant="outline-muted"
-              size="sm"
-              label={`Level ${level}`}
-              selected={groupDepth === level}
-              onclick={() => {
-                groupDepth = level;
-                selection = null;
-              }}
-            />
-          {/each}
-        </div>
-      {/if}
-    {:else if model && focus}
-      <nav class="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="Focus history">
-        {#each trail as target, position (position)}
-          {#if position > 0}<span aria-hidden="true">›</span>{/if}
-          <button
-            type="button"
-            class="max-w-[260px] truncate rounded-full border bg-muted/40 px-2.5 py-px text-xs {position ===
-            trail.length - 1
-              ? 'border-primary text-primary'
-              : 'border-border text-foreground'}"
-            title={targetLabel(target)}
-            onclick={() => {
-              trail = trail.slice(0, position + 1);
-              selection = {
-                type: "node",
-                id: target.type === "variable" ? variableNodeId(target.index) : actorNodeId(target.index),
-              };
-            }}>{targetLabel(target)}</button
-          >
-        {/each}
-      </nav>
-      <span class="flex-1"></span>
-      <span>Hops</span>
-      <div class="flex items-center gap-1" role="group" aria-label="Hops">
-        {#each [1, 2, 3, 4] as count (count)}
-          <Button
-            variant="outline-muted"
-            size="sm"
-            label={String(count)}
-            selected={hops === count}
-            onclick={() => {
-              hops = count;
-              selection = null;
-            }}
-          />
-        {/each}
-      </div>
-      <span>Max. {FOCUS_CAP} variables per side</span>
-    {:else if model}
-      <span>Search for a variable, integration or view, or double-click a node in the overview.</span>
-      {#each model.actors.slice(0, 4) as actor, index (actor.key)}
-        <Button
-          variant="outline"
-          size="sm"
-          label={actor.name}
-          onclick={() => focusOn({ type: "actor", index })}
-        />
-      {/each}
-    {/if}
-    {#if layoutError}
-      <span class="text-destructive">Layout failed: {layoutError}</span>
-    {/if}
-  </div>
-
-  <div class="flex min-h-0 flex-1">
+  <div class="relative flex min-h-0 flex-1">
     {#if loadError && !model}
       <div class="flex flex-1 flex-col items-center justify-center gap-3 text-sm">
         <p class="text-destructive">Failed to load relations: {loadError}</p>
@@ -352,11 +378,29 @@
         busy={layoutBusy || loading}
         onSelect={(next) => (selection = next)}
         onOpen={openNode}
+        {overlay}
       />
-      {#if graph}
+      {#if graph && inspectorVisible}
         {#key selection?.type === "node" ? selection.id : ""}
-          <RelationsSidePanel {model} {graph} {selection} {focusView} onFocus={focusOn} />
+          <RelationsSidePanel
+            {model}
+            {graph}
+            {selection}
+            onFocus={focusOn}
+            onHide={() => (inspectorVisible = false)}
+          />
         {/key}
+      {:else if graph}
+        <div class="pointer-events-none absolute top-3 right-3 z-30">
+          <div class="pointer-events-auto">
+            <Button
+              variant="outline-muted"
+              label="Show inspector"
+              title="Show inspector"
+              onclick={() => (inspectorVisible = true)}
+            />
+          </div>
+        </div>
       {/if}
     {/if}
   </div>

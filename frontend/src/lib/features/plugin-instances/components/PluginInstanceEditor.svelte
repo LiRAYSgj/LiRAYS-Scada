@@ -54,15 +54,8 @@
     onSave();
   }}
 >
-  <div class="flex items-start justify-between gap-2 border-b border-border px-4 py-3">
-    <div class="min-w-0">
-      <h3 class="truncate text-sm font-semibold text-foreground">{title}</h3>
-      <p class="truncate text-xs text-muted-foreground">
-        {descriptor?.display_name ?? draft.pluginType}{instance
-          ? ` · ${instance.status.state}`
-          : ""}
-      </p>
-    </div>
+  <div class="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+    <h3 class="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h3>
     <Button variant="icon" icon={X} title="Close" ariaLabel="Close" onclick={onClose} />
   </div>
 

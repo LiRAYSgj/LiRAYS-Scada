@@ -69,13 +69,7 @@
   </div>
 {:else}
   <div class="space-y-2 rounded-md border border-border p-2">
-    <div class="flex items-center justify-between text-xs">
-      <span class="text-muted-foreground">
-        {#if search.trim()}
-          {filtered.length.toLocaleString("en-US")} of
-        {/if}
-        {value.length.toLocaleString("en-US")} variables
-      </span>
+    <div class="flex justify-end">
       <Button
         variant="outline-muted"
         size="sm"

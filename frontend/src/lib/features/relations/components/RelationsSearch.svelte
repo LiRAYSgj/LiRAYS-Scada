@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Search } from "lucide-svelte";
   import { Input } from "$lib/components/ui/input";
-  import { formatCount, KIND_COLORS, type RelationsModel } from "../graph";
+  import { KIND_COLORS, type RelationsModel } from "../graph";
   import type { FocusTarget } from "../types";
 
   interface Props {
@@ -19,19 +19,17 @@
 
   const results = $derived.by(() => {
     const text = query.trim().toLowerCase();
-    if (!model || !text) return { actors: [] as number[], variables: [] as number[], total: 0 };
+    if (!model || !text) return { actors: [] as number[], variables: [] as number[] };
     const actors = model.actors
       .map((actor, index) => ({ actor, index }))
       .filter(({ actor }) => actor.name.toLowerCase().includes(text))
       .map(({ index }) => index);
     const variables: number[] = [];
-    let total = 0;
-    model.snapshot.variables.forEach((variable, index) => {
-      if (!variable.path.toLowerCase().includes(text)) return;
-      total += 1;
-      if (variables.length < MAX_VARIABLES) variables.push(index);
-    });
-    return { actors, variables, total };
+    for (const [index, variable] of model.snapshot.variables.entries()) {
+      if (variables.length >= MAX_VARIABLES) break;
+      if (variable.path.toLowerCase().includes(text)) variables.push(index);
+    }
+    return { actors, variables };
   });
 
   const hits = $derived<FocusTarget[]>([
@@ -94,7 +92,7 @@
       {#each hits as hit, position (`${hit.type}:${hit.index}`)}
         {#if hit.type === "variable" && position === results.actors.length}
           <div class="px-3 pt-2 pb-1 text-[10.5px] tracking-wider text-muted-foreground uppercase">
-            Variables ({formatCount(results.total)})
+            Variables
           </div>
         {/if}
         <button

@@ -698,7 +698,7 @@ window.ARCH = {
         { from: "designer", to: "tree", label: "left pane", text: "" },
         { from: "designer", to: "canvas", label: "view editor", text: "" },
         { from: "designer", to: "integ", label: "/integrations", text: "" },
-        { from: "designer", to: "relations", label: "/relations", text: "The tree pane is hidden (kept mounted) while the map uses the full width." },
+        { from: "designer", to: "relations", label: "/relations", text: "Shown next to the namespace tree, like every other section." },
         { from: "relations", to: "backend", label: "/api/relations", text: "" },
         { from: "designer", to: "views", label: "load/save", text: "" },
         { from: "runtime", to: "canvas", label: "play mode", text: "" },

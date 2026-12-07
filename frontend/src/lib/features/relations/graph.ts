@@ -133,21 +133,21 @@ export function buildModel(
       }
     }
     if (!options.views) return;
-    const add = (kind: ActorKind, uses: WidgetUse[], label: string) => {
+    const add = (kind: ActorKind, uses: WidgetUse[]) => {
       if (uses.length === 0) return;
       const vars = sortedUnion(uses.map((use) => use.vars));
       actors.push({
         key: `${view.id}:${kind}`,
         kind,
-        name: `${view.name} · ${label}`,
+        name: view.name,
         inputs: kind === "display" ? vars : [],
         outputs: kind === "control" ? vars : [],
         view: index,
         widgets: uses,
       });
     };
-    add("control", controls, "controls");
-    add("display", displays, "displays");
+    add("control", controls);
+    add("display", displays);
   });
 
   const writers: number[][] = snapshot.variables.map(() => []);
@@ -171,10 +171,6 @@ export function buildModel(
   return { snapshot, actors, writers, readers, orphans, unknownBindings };
 }
 
-/** Distinct widgets behind a view actor. */
-export const widgetCount = (actor: Actor): number =>
-  new Set(actor.widgets?.map((use) => use.widget)).size;
-
 function actorNode(model: RelationsModel, index: number): GraphNode {
   const actor = model.actors[index];
   const instance =
@@ -185,24 +181,18 @@ function actorNode(model: RelationsModel, index: number): GraphNode {
     id: actorNodeId(index),
     kind: actor.kind,
     title: actor.name,
-    subtitle: instance
-      ? `${instance.plugin_type} · ${instance.status.state}`
-      : plural(widgetCount(actor), "widget"),
+    subtitle: instance?.plugin_type ?? "",
     actor: index,
     ...SIZE.actor,
   };
 }
 
-function orphanNode(
-  kind: OrphanKind,
-  vars: number[],
-  subtitle?: string,
-): GraphNode {
+function orphanNode(kind: OrphanKind, vars: number[]): GraphNode {
   return {
     id: orphanNodeId(kind),
     kind,
     title: ORPHAN_LABELS[kind].title,
-    subtitle: subtitle ?? plural(vars.length, "variable"),
+    subtitle: "",
     vars,
     ...SIZE.actor,
   };
@@ -314,16 +304,9 @@ export function buildOverview(
   }
 
   const result = graph.build();
-  const connected = new Set(
-    result.edges.flatMap((edge) => [edge.source, edge.target]),
-  );
   for (const node of result.nodes) {
-    if (node.kind === "folder")
-      node.subtitle = plural(node.vars?.length ?? 0, "variable");
     if (FIRST_KINDS.has(node.kind)) node.layer = "first";
     if (LAST_KINDS.has(node.kind)) node.layer = "last";
-    if (node.actor !== undefined && !connected.has(node.id))
-      node.subtitle += " · no connections";
   }
   return result;
 }
@@ -353,7 +336,7 @@ export function buildFocus(
       id: variableNodeId(index),
       kind: "variable",
       title: variable.path,
-      subtitle: `${variable.data_type ?? "not created yet"} · ${plural(writers[index].length, "writer")} · ${plural(readers[index].length, "reader")}`,
+      subtitle: variable.data_type ?? "not created yet",
       variable: index,
       ...SIZE.variable,
     });
@@ -416,7 +399,7 @@ export function buildFocus(
               id: `m:${item.index}:${upstream ? "in" : "out"}`,
               kind: "more",
               title: `+${plural(hidden.length, "more variable")}`,
-              subtitle: `${upstream ? "inputs of" : "outputs of"} ${actor.name}`,
+              subtitle: "",
               vars: hidden,
               ...SIZE.more,
             });
@@ -443,7 +426,7 @@ export function buildFocus(
         for (const [key, groupVars] of groups) {
           if (key.startsWith("o:")) {
             const kind = upstream ? "no_writer" : "no_reader";
-            graph.node(orphanNode(kind, [], ORPHAN_LABELS[kind].hint));
+            graph.node(orphanNode(kind, []));
           } else {
             graph.node(actorNode(model, Number(key.slice(2))));
           }

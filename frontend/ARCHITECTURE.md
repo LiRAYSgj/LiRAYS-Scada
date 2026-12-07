@@ -135,8 +135,8 @@ It owns route-driven mode switches and coordinates all feature modules.
   - View editor (`ViewEditorHeader` + `SvelteFlow` + `GraphInspector`) when `/views/:id`
   - `PluginInstancesPanel` when route is `/integrations/:collection` (see section 8b);
     `/integrations` alone redirects to the first collection
-  - `RelationsPanel` when route is `/relations` (see section 8c); the left pane is
-    hidden with CSS (kept mounted, so the tree keeps its state) to give the map the full width
+  - `RelationsPanel` when route is `/relations` (see section 8c), next to the tree like
+    every other section
 - Dialogs: `WorkspaceConfirmDialogs`
 - Namespace modal: `NamespaceBuilder`
 
@@ -347,17 +347,20 @@ If you add async loaders here, follow the same serial pattern.
       variables as nodes, at most `FOCUS_CAP` (6) per side of each actor
       (shared path segments with the focused variable first, then most connected);
       the rest collapse into a "+N more" node that keeps their connections.
-    - `reach` (hover highlight) and `actorFlows` (side panel counts).
+    - `reach` (hover highlight) and `actorFlows` (side panel Receives from / Sends to).
   - `layout.ts`: ELK `layered` with orthogonal routing, run in a web worker
     (`elk-worker.min.js?url`, bundled, no CDN); one worker per mounted panel,
     terminated on destroy. Inbound, view controls and the orphan sources are layered
     first; outbound, view displays and No known reader last. Routes become SVG paths with rounded corners.
   - `components/RelationsPanel.svelte`: owns state (snapshot, view, options, focus
-    trail, selection) and request/layout serials. `RelationsCanvas.svelte` draws plain
+    trail, selection) and request/layout serials. Its header holds Overview/Focus,
+    Refresh and search; the display options, focus depth, focus trail and warnings
+    float over the canvas's top-left corner. `RelationsCanvas.svelte` draws plain
     SVG with pan, wheel zoom and fit (no SvelteFlow: the graph is read-only and ELK
     already routes the edges); `RelationsSidePanel.svelte` and the virtualized
-    `VariableList.svelte` show details (view nodes also list their widgets and open
-    the view); `RelationsSearch.svelte` finds integrations, views and variable paths.
+    `VariableList.svelte` show details; view nodes list instead, with
+    `WidgetList.svelte`, each widget with variables (its paths and its type) and open
+    the view; `RelationsSearch.svelte` finds integrations, views and variable paths.
 - Static by design: the snapshot loads when the section mounts and on Refresh only
   (no polling, no WebSocket subscriptions, no values). Focus targets are remapped by
   actor key and path after a refresh or the Show views toggle, since indices change.
